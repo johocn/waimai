@@ -484,9 +484,19 @@ const asStateLabel = computed(() => {
     return k ? locale.t(`orderDetail.${k}`) : locale.t('orderDetail.asUnknown').replace('{s}', state);
 });
 const deliveredAt = computed(() => order.value?.customFields?.deliveredAt ?? null);
+/** 售后窗口计时起点：与后端 after-sales 口径一致
+ *  fulfillmentCompletedAt → fulfillmentDeliveredAt → deliveredAt → createdAt。
+ *  历史已送达单可能只有后三者之一（例如后台直接推进 Delivered 未写 deliveredAt），
+ *  只看 deliveredAt 会导致入口永久不显示；这里做兼容，不改变已送达事实的判定。 */
+const afterSaleAnchorAt = computed(() =>
+    order.value?.customFields?.fulfillmentCompletedAt
+    ?? order.value?.customFields?.fulfillmentDeliveredAt
+    ?? deliveredAt.value
+    ?? order.value?.createdAt
+    ?? null);
 const withinAfterSaleWindow = computed(() => {
-    if (!deliveredAt.value) return false;
-    return Date.now() - new Date(deliveredAt.value).getTime() <= 24 * 60 * 60 * 1000;
+    if (!afterSaleAnchorAt.value) return false;
+    return Date.now() - new Date(afterSaleAnchorAt.value).getTime() <= 24 * 60 * 60 * 1000;
 });
 // 进行中售后单（非 Closed）→ 展示状态卡并隐藏入口；Closed/无单且送达 24h 内 → 显示入口
 const hasActiveAfterSale = computed(() => !!afterSale.value && afterSale.value.state !== 'Closed');
@@ -537,8 +547,14 @@ const activeSimpleIndex = computed(() => {
 });
 const canReceive = computed(() =>
     ['Delivered','PartiallyDelivered','Shipped'].includes(order.value?.state));
+const deliveredForAfterSale = computed(() => {
+    const cf = order.value?.customFields;
+    return cf?.deliveryStatus === 'delivered'
+        || cf?.hallStatus === 'delivered'
+        || ['Delivered', 'PartiallyDelivered', 'Completed'].includes(String(order.value?.state ?? ''));
+});
 const canAfterSale = computed(() =>
-    order.value?.customFields?.deliveryStatus === 'delivered'
+    deliveredForAfterSale.value
     && withinAfterSaleWindow.value
     && !hasActiveAfterSale.value);
 // 开发票（Task 11）：已支付未开票即可申请（后端幂等闸 INVOICE_ALREADY_APPLIED 兜底）

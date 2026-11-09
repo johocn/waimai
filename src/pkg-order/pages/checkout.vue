@@ -42,6 +42,8 @@
           </view>
           <view v-if="!buildings.length" class="campus-empty__hint">{{ $t('checkout.noBuildings') }}</view>
         </view>
+        <!-- 楼栋缺坐标：接力配送会回退默认交接点，避免顾客误以为会送到楼下 -->
+        <view v-if="selectedBuildingNoCoords" class="slot-schedule-hint">{{ $t('checkout.buildingNoCoordsHint') }}</view>
         <view class="campus-label">{{ $t('checkout.slotLabel') }}</view>
         <view class="chip-row">
           <view class="chip" :class="{ on: !slotDate }" @click="clearSlotPick">{{ $t('checkout.asap') }}</view>
@@ -696,6 +698,13 @@ const routeText = computed(() => {
 });
 // DeliverySlot 无 remaining 字段，余量 = capacity - lockedCount（schema 校准）
 const slotsWithRemain = computed(() => slots.value.filter(s => s.capacity - s.lockedCount > 0));
+
+// 楼栋缺坐标（历史数据未标点）：R1/R2 接力配送时后端交接点会回退到默认点，
+// 不是离该楼栋最近的交接点，需要给顾客明确提示，避免误以为会送到楼下。
+const selectedBuildingNoCoords = computed(() => {
+    const b = buildings.value.find(x => String(x.id) === String(buildingId.value));
+    return !!b && b.hasCoords === false && ['R1', 'R2'].includes(routeChoice.value);
+});
 
 // ===== 预约日期（plan 3.1）：日期 tab → 时段 chips 两级选择 =====
 const todayStr = storeDayKey(new Date());

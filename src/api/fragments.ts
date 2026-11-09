@@ -52,7 +52,7 @@ export const ORDER_FRAGMENT = `
         couponCodes
         discounts { description amountWithTax }
         surcharges { id description sku priceWithTax }
-        customFields { couponCode couponId hallStatus fulfillmentRoute deliveryStatus hallEnteredAt deliverySlotText campusZone orderKind errandKind errandFrom errandTo errandNote tip buildingId deliveryDetail thirdPartyState leg1Status handoverAt handoverCode urged exceptionType exceptionAction exceptionCompensation exceptionHandledNote deliveredAt invoiceApplied invoiceInfo promisedAt timeoutCompensatedAt timeoutLateMinutes }
+        customFields { couponCode couponId hallStatus fulfillmentRoute deliveryStatus hallEnteredAt deliverySlotText campusZone orderKind errandKind errandFrom errandTo errandNote tip buildingId deliveryDetail thirdPartyState leg1Status handoverAt handoverCode urged exceptionType exceptionAction exceptionCompensation exceptionHandledNote deliveredAt fulfillmentCompletedAt fulfillmentDeliveredAt invoiceApplied invoiceInfo promisedAt timeoutCompensatedAt timeoutLateMinutes }
         campusOrderDelivery {
             deliveryPlan
             handoverMode

@@ -1,7 +1,8 @@
-/** 店铺显示名：后端 waimaiStoreList 取 channel.code 作名，默认渠道 code 为
- * '__default_channel__'（vendure 内建占位），显示兜底为「平台」。 */
+/** 店铺显示名：后端 waimaiStoreList 优先取渠道 shopName，缺省兜底 channel.code；默认渠道 code 为
+ * '__default_channel__'（vendure 内建占位），显示兜底为「平台」。空白名一律视为缺失，不渲染空店名。 */
 export function storeDisplayName(name: string | null | undefined): string {
-    return !name || name === '__default_channel__' ? '平台' : name;
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    return !trimmed || trimmed === '__default_channel__' ? '平台' : trimmed;
 }
 
 /** 商品描述纯文本化：vendure description 含 <p>/<img> 等富文本标签，列表场景仅取纯文本 */

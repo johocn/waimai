@@ -809,7 +809,6 @@ function saveTargetOptions() {
     }));
 }
 
-async function loadCampusData() {
 /** 按当前定位在所有楼栋中找最近的一栋（跨分区）；定位不可用/楼栋无坐标返回 null */
 async function locateNearestCampusTarget(): Promise<{ zoneId: string; buildingId: string } | null> {
     try {
@@ -858,6 +857,7 @@ function saveNearestTarget(target: { zoneId: string; buildingId: string }) {
     }));
 }
 
+async function loadCampusData() {
     zonesLoading.value = true;
     try {
         zones.value = await fetchZones();
@@ -881,8 +881,8 @@ function saveNearestTarget(target: { zoneId: string; buildingId: string }) {
                 buildingId.value = hit.buildingId; // chooseZone 默认选首楼，纠正回就近/偏好/默认地址楼栋
                 if (nearest) saveNearestTarget(nearest);
             }
-        }
             await sortBuildingsByDistance();
+        }
         slots.value = await fetchSlots();
     } catch (e) { zones.value = []; }
     zonesLoading.value = false;

@@ -5,7 +5,21 @@
             <text class="le-txt">{{ loadError }}</text>
             <text class="le-retry" @tap="refresh">{{ $t('riderDelivering.retry') }}</text>
         </view>
-        <EmptyState v-if="!loadError && !loading && !tasks.length" :text="$t('riderDelivering.empty')" />
+        <EmptyState v-if="!loadError && !loading && !activeOrders.length && !recentDone.length" :text="$t('riderDelivering.empty')" />
+
+        <!-- 全部送达后的完成态：任务接口会继续返回已送达单，activeOrders 为空时若只按 tasks 判空会整页空白 -->
+        <view v-if="!loadError && !loading && !activeOrders.length && recentDone.length" class="task-card done-card">
+            <text class="done-hd">✓ {{ $t('riderDelivering.allDoneTitle') }}</text>
+            <text class="gmeta">{{ $t('riderDelivering.allDoneSum').replace('{n}', String(recentDone.length)).replace('{m}', fmt(doneSum)) }}</text>
+            <view v-for="o in recentDone" :key="'done-' + o.id" class="done-row">
+                <text class="code">#{{ o.code }}<text v-if="o.customFields?.campusZone" class="done-zone"> · {{ o.customFields.campusZone }}</text></text>
+                <text class="done-amt">+¥{{ fmt(o.customFields?.riderEarning ?? 0) }}</text>
+            </view>
+            <view class="code-ops">
+                <button class="act" @tap="goHall">{{ $t('riderDelivering.backHall') }}</button>
+                <button class="act ghost" @tap="goWallet">{{ $t('riderDelivering.viewWallet') }}</button>
+            </view>
+        </view>
 
         <!-- plan 3.3 路线任务组卡（方案 A）：同 routeGroupId ≥2 单聚合为一张组卡 -->
         <view v-for="g in groups" :key="g.gid" class="task-card group">
@@ -188,6 +202,21 @@ const groups = computed(() => {
 
 const groupedIds = computed(() => new Set(groups.value.flatMap(g => g.orders.map(o => String(o.id)))));
 const singles = computed(() => activeOrders.value.filter(o => !groupedIds.value.has(String(o.id))));
+
+/** 已完成任务（最新 5 单）：全部送达后用于填充完成态，避免整页空白 */
+const recentDone = computed(() => tasks.value
+    .filter(o => status(o) === 'delivered')
+    .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+    .slice(0, 5));
+const doneSum = computed(() => recentDone.value.reduce((s, o) => s + Number(o.customFields?.riderEarning ?? 0), 0));
+
+function goHall() {
+    uni.redirectTo({ url: '/pkg-rider/pages/rider-home' });
+}
+
+function goWallet() {
+    uni.navigateTo({ url: '/pkg-rider/pages/rider-wallet' });
+}
 
 // 异常上报面板（plan 3.4 补全，plan 3.3 增加目标单 excTarget 支持组内子单上报）
 const EXC_TYPES = [
@@ -676,4 +705,11 @@ async function submitException() {
 .code-input { width: 100%; box-sizing: border-box; background: rgba(0, 0, 0, .03); border-radius: $radius-card; padding: 20rpx; font-size: 40rpx; letter-spacing: 12rpx; text-align: center; margin: 16rpx 0; }
 .code-ops { display: flex; gap: 16rpx; }
 .code-ops .act { flex: 1; }
+
+/* 全部送达完成态 */
+.done-card { display: flex; flex-direction: column; gap: 8rpx; }
+.done-hd { font-size: 32rpx; font-weight: 600; color: #0a8f4d; }
+.done-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 16rpx 0; border-bottom: 1rpx solid rgba(0, 0, 0, .06); }
+.done-zone { font-size: 24rpx; color: $text-muted; }
+.done-amt { font-size: 28rpx; font-weight: 600; color: #0a8f4d; }
 </style>

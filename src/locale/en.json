@@ -41,6 +41,10 @@
   },
   "riderDelivering": {
     "empty": "No tasks in progress — grab one from the hall",
+    "allDoneTitle": "All tasks delivered",
+    "allDoneSum": "Recent {n} order(s) · Earned ¥{m}",
+    "backHall": "Back to task hall",
+    "viewWallet": "View wallet",
     "loadFail": "Failed to load tasks — tap to retry",
     "loadForbidden": "No access to tasks — check your rider verification and retry",
     "retry": "Retry",

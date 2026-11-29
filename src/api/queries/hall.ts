@@ -26,7 +26,7 @@ const CAMPUS_HALL_ALL = gql`
         campusHallAll {
             id code total shipping createdAt
             channelId channelName
-            customFields { hallStatus hallEnteredAt tip fulfillmentRoute campusZone buildingId deliverySlotText routeGroupId }
+            customFields { hallStatus hallEnteredAt tip fulfillmentRoute campusZone buildingId deliverySlotText routeGroupId handoverPointName handoverPointAddress handoverSlot }
         }
     }
 `;
@@ -46,13 +46,49 @@ const MY_TASKS = gql`
     query campusMyTasks($status: String) {
         campusMyTasks(status: $status) {
             id code total shipping createdAt
-            customFields { deliveryStatus fulfillmentRoute campusZone buildingId deliverySlotText tip riderEarning urged routeGroupId handoverCode }
+            customFields { deliveryStatus hallStatus fulfillmentRoute campusZone buildingId deliverySlotText tip riderEarning urged routeGroupId handoverCode handoverPointName handoverPointAddress handoverSlot relayStaleLevel exceptionReportedAt }
+        }
+    }
+`;
+
+// 自营任务池（骑手端「自营任务」入口）：owned_pool 单，结构与 campusHallAll 一致
+const CAMPUS_OWNED_POOL_ALL = gql`
+    query campusOwnedPoolAll {
+        campusOwnedPoolAll {
+            id code total shipping createdAt
+            channelId channelName
+            customFields { hallStatus tip fulfillmentRoute campusZone buildingId deliverySlotText routeGroupId handoverPointName handoverPointAddress }
         }
     }
 `;
 
 const CAMPUS_BUILDINGS = gql`
     query campusBuildings($zoneId: ID) { campusBuildings(zoneId: $zoneId) { id name zoneId } }
+`;
+
+// 接力预约（P0）：第一段 ETA 进入 15 分钟窗口的 R1/R2 单 + 本人已预约单
+const CAMPUS_RELAY_BOARD = gql`
+    query campusRelayBoard {
+        campusRelayBoard {
+            id code total shipping createdAt
+            channelId channelName
+            etaAt etaSource expiresAt
+            handoverPointName handoverPointAddress handoverPointLat handoverPointLng
+            handoverSlot
+            tip buildingId campusZone fulfillmentRoute
+            reservedByMe reservedByOther arrived
+        }
+    }
+`;
+
+const CAMPUS_RESERVE_RELAY = gql`
+    mutation campusReserveRelay($orderId: ID!) {
+        campusReserveRelay(orderId: $orderId) { ok message expireAt }
+    }
+`;
+
+const CAMPUS_RELEASE_RELAY = gql`
+    mutation campusReleaseRelay($orderId: ID!) { campusReleaseRelay(orderId: $orderId) }
 `;
 
 /** 营业中店铺渠道（暂停店铺不参与大厅/任务）；大厅轮询频繁，短期缓存减少店铺列表请求 */
@@ -77,6 +113,49 @@ export async function fetchHall(): Promise<ChannelOrder[]> {
     ]);
     const tokenOf = new Map(stores.map((s: any) => [String(s.channelId ?? ''), String(s.channelToken ?? '')]));
     return rows.map(o => ({ ...o, channelToken: tokenOf.get(String(o.channelId ?? '')) ?? '' }));
+}
+
+/** 自营任务池：同 fetchHall 的渠道 token 回填方式，仅 hallStatus=owned_pool 单 */
+export async function fetchOwnedPool(): Promise<ChannelOrder[]> {
+    const [rows, stores] = await Promise.all([
+        riderClient().request(CAMPUS_OWNED_POOL_ALL)
+            .then((r: any) => (r.campusOwnedPoolAll ?? []) as ChannelOrder[]),
+        activeChannels(),
+    ]);
+    const tokenOf = new Map(stores.map((s: any) => [String(s.channelId ?? ''), String(s.channelToken ?? '')]));
+    return rows.map(o => ({ ...o, channelToken: tokenOf.get(String(o.channelId ?? '')) ?? '' }));
+}
+
+/** 接力预约看板：逐店铺渠道并行聚合（token 与大厅同款回填），全部失败才抛错 */
+export async function fetchRelayBoard(): Promise<ChannelOrder[]> {
+    const stores = await activeChannels();
+    const settled = await Promise.allSettled(stores.map((s: any) =>
+        riderClient(s.channelToken).request(CAMPUS_RELAY_BOARD)
+            .then((r: any) => (r.campusRelayBoard ?? []).map((o: any) => ({
+                ...o,
+                channelToken: s.channelToken,
+                channelName: s.name,
+            })))));
+    const list: ChannelOrder[] = [];
+    let firstError: unknown = null;
+    for (const r of settled) {
+        if (r.status === 'fulfilled') list.push(...r.value);
+        else firstError = firstError ?? r.reason;
+    }
+    if (!list.length && firstError) throw firstError;
+    return list;
+}
+
+/** 预约接力：ok=false 时 message 为后端原因（未到窗口/已被预约等） */
+export async function reserveRelay(orderId: string, channelToken?: string) {
+    return riderClient(channelToken).request(CAMPUS_RESERVE_RELAY, { orderId })
+        .then((r: any) => r.campusReserveRelay);
+}
+
+/** 释放本人接力预约 */
+export async function releaseRelay(orderId: string, channelToken?: string): Promise<boolean> {
+    return riderClient(channelToken).request(CAMPUS_RELEASE_RELAY, { orderId })
+        .then((r: any) => !!r.campusReleaseRelay);
 }
 
 export async function grabOrder(orderId: string, channelToken?: string) {

@@ -44,7 +44,7 @@
                 </view>
                 <text class="rt__contact" @tap="callStore">{{ $t('riderTracking.contactStore') }}</text>
             </view>
-            <text class="rt__matching" v-else>{{ $t('riderTracking.matching') }}</text>
+            <text class="rt__matching" v-else>{{ relayWaiting ? $t('riderTracking.relaying') : $t('riderTracking.matching') }}</text>
 
             <view class="rt__eta">
                 <view class="rt__eta-main">
@@ -85,6 +85,7 @@ import { getOrderByCode } from '../../api/queries/order';
 import { fetchOrderRider, urgeOrder } from '../../api/mutations/campus';
 import { fetchStoreList } from '../../api/queries/waimai';
 import { isNoRiderFinal, isExceptionFinal } from '../../utils/timeline';
+import { isRelayWaiting } from '../../utils/relay';
 import { useLocaleStore } from '../../stores/locale';
 
 interface LatLng { lat: number; lng: number }
@@ -118,6 +119,8 @@ const cf = computed(() => order.value?.customFields ?? {});
 const location = computed<LatLng | null>(() => rider.value?.location ?? null);
 const destination = computed<any>(() => rider.value?.destination ?? null);
 const status = computed(() => rider.value?.deliveryStatus ?? cf.value.deliveryStatus ?? '');
+/** P1-5 接力中：第一段货已到校园交接点、第二段骑手尚未指派（展示「接力中」而非「匹配骑手」） */
+const relayWaiting = computed(() => isRelayWaiting(cf.value, !!rider.value, !!terminal.value));
 const hasMapPoint = computed(() => !!(location.value || destination.value));
 
 const terminal = computed(() => {
@@ -170,6 +173,7 @@ const mapScaleView = computed(() => (locked.value ? locked.value.scale : mapScal
 
 const etaText = computed(() => {
     if (terminal.value) return terminalText.value || t('matching');
+    if (relayWaiting.value) return t('etaRelay');
     const eta = rider.value?.etaMinutes;
     if (eta == null) return rider.value ? t('etaWaiting') : t('matching');
     return eta === 0 ? t('etaSoon') : t('etaMinutes').replace('{n}', String(eta));

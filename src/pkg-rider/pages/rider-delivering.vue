@@ -31,6 +31,9 @@
                 {{ $t('riderDelivering.expect').replace('{t}', g.orders[0].customFields?.deliverySlotText || $t('riderDelivering.asap')) }}
                 <template v-if="deliveredCount(g)"> · {{ $t('riderDelivering.deliveredProgress').replace('{a}', String(deliveredCount(g))).replace('{b}', String(g.orders.length)) }}</template>
             </text>
+            <text class="handover" v-if="relayOrder(g.orders[0]) && g.orders[0].customFields?.handoverPointName">
+                {{ $t('riderDelivering.handoverPoint') }}：{{ g.orders[0].customFields?.handoverPointName }}
+            </text>
             <text class="gmeta warn" v-if="groupUrged(g)">{{ $t('riderDelivering.urgedGroup') }}</text>
 
             <!-- 子单行：点行展开单子单操作，点圆圈勾选（仅配送中） -->
@@ -43,10 +46,10 @@
                     >✓</view>
                     <view class="sub-info">
                         <view class="sub-top">
-                            <text class="code">#{{ o.code }} · {{ ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '') ? $t('riderDelivering.relay') : $t('riderDelivering.direct') }}</text>
+                            <text class="code">#{{ o.code }}<text v-if="isOwned(o)" class="owned-tag">{{ $t('riderDelivering.ownedTask') }}</text> · {{ ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '') ? $t('riderDelivering.relay') : $t('riderDelivering.direct') }}</text>
                             <text class="amt" v-if="o.customFields?.deliveryStatus === 'delivered'">¥{{ fmt(o.customFields?.riderEarning ?? 0) }}</text>
                         </view>
-                        <text class="sub-st">{{ statusLabel(o) }}</text>
+                        <text class="sub-st">{{ statusLabel(o) }}<text v-if="relayOrder(o) && o.customFields?.handoverSlot"> · {{ $t('riderDelivering.handoverSlotLabel').replace('{s}', o.customFields.handoverSlot) }}</text></text>
                     </view>
                 </view>
                 <!-- 单子单操作行 -->
@@ -60,7 +63,8 @@
                         <button class="act ghost small" @tap="reject(o)">{{ $t('riderDelivering.reject') }}</button>
                     </block>
                     <block v-else-if="o.customFields?.deliveryStatus === 'in_progress'">
-                        <button class="act ghost small" @tap="deliverOne(o)">{{ $t('riderDelivering.deliverOne') }}</button>
+                        <button v-if="needsHandoverPoint(o)" class="act ghost small" @tap="ownedArrive(o)">{{ $t('riderDelivering.deliverHandover') }}</button>
+                        <button v-else class="act ghost small" @tap="deliverOne(o)">{{ $t('riderDelivering.deliverOne') }}</button>
                         <button class="act ghost small" @tap="transfer(o, true)">{{ $t('riderDelivering.transferPicked') }}</button>
                     </block>
                     <button class="act ghost small" @tap="openExcPanel(o)">{{ $t('riderDelivering.excReport') }}</button>
@@ -79,7 +83,7 @@
 
         <!-- 独立任务卡（无组 / 组内剩余单）：保持原单任务交互 -->
         <view v-for="o in singles" :key="o.id" class="task-card">
-            <text class="code">#{{ o.code }} · {{ ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '') ? $t('riderDelivering.relay') : $t('riderDelivering.direct') }}</text>
+            <text class="code">#{{ o.code }}<text v-if="isOwned(o)" class="owned-tag">{{ $t('riderDelivering.ownedTask') }}</text> · {{ ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '') ? $t('riderDelivering.relay') : $t('riderDelivering.direct') }}</text>
             <text class="addr">📍 {{ o.customFields?.campusZone || '' }} {{ buildingName(o) }}</text>
             <text class="slot" v-if="o.customFields?.deliverySlotText">{{ $t('riderDelivering.expectSlot').replace('{t}', o.customFields.deliverySlotText) }}</text>
             <text class="sla">{{ $t('riderDelivering.sla') }}</text>
@@ -90,11 +94,16 @@
                     <button class="act" :disabled="busy" @tap="begin(o)">{{ $t('riderDelivering.startSingle') }}</button>
                     <button v-if="needsCode(o)" class="act ghost" :disabled="busy" @tap="refreshHandoverCode(o)">{{ $t('riderDelivering.codeRefresh') }}</button>
                     <button class="act ghost" :disabled="busy" @tap="transfer(o, false)">{{ $t('riderDelivering.transferNoPick') }}</button>
+            <text class="handover" v-if="relayOrder(o) && o.customFields?.handoverPointName">
+                {{ $t('riderDelivering.handoverPoint') }}：{{ o.customFields?.handoverPointName }}
+                <text v-if="o.customFields?.handoverSlot"> · {{ $t('riderDelivering.handoverSlotLabel').replace('{s}', o.customFields.handoverSlot) }}</text>
+            </text>
                     <button class="act ghost" :disabled="busy" @tap="reject(o)">{{ $t('riderDelivering.reject') }}</button>
                 </block>
                 <block v-else-if="o.customFields?.deliveryStatus === 'in_progress'">
                     <text class="picked">{{ $t('riderDelivering.picked') }}</text>
-                    <button class="act" :disabled="busy" @tap="deliverOne(o)">{{ $t('riderDelivering.deliverPhoto') }}</button>
+                    <button v-if="needsHandoverPoint(o)" class="act" :disabled="busy" @tap="ownedArrive(o)">{{ $t('riderDelivering.deliverHandover') }}</button>
+                    <button v-else class="act" :disabled="busy" @tap="deliverOne(o)">{{ $t('riderDelivering.deliverPhoto') }}</button>
                     <button class="act ghost" :disabled="busy" @tap="transfer(o, true)">{{ $t('riderDelivering.transferPickedPhoto') }}</button>
                 </block>
                 <block v-else-if="o.customFields?.deliveryStatus === 'delivered'">
@@ -122,6 +131,35 @@
             />
             <view class="code-ops">
                 <button class="act" @tap="confirmCode">{{ $t('riderDelivering.codeConfirm') }}</button>
+        <!-- 同交接点批量取货（P1-3）：≥2 单待取货时一次核销，逐单交接码校验 -->
+        <view class="task-card" v-if="pickupGroups.length">
+            <text class="gname">{{ $t('riderDelivering.batchPickTitle') }}</text>
+            <view v-for="g in pickupGroups" :key="g.key" class="batch-group">
+                <text class="gmeta">{{ g.channelName ? g.channelName + ' · ' : '' }}{{ g.point }}</text>
+                <button class="act small" :disabled="busy" @tap="openBatchPick(g)">
+                    {{ $t('riderDelivering.batchPickBtn').replace('{n}', String(g.orders.length)) }}
+                </button>
+            </view>
+        </view>
+
+        <!-- 批量取货交接码：逐单输入（无交接码的单自动通过） -->
+        <view class="task-card" v-if="batchDialog">
+            <text class="gname">{{ $t('riderDelivering.batchCodeTitle') }} · {{ batchDialog.point }}</text>
+            <text class="gmeta">{{ $t('riderDelivering.codeHint') }}</text>
+            <view v-for="it in batchDialog.items" :key="'b-' + it.order.id" class="batch-row">
+                <text class="batch-code">#{{ it.order.code }}{{ it.order.customFields?.handoverSlot ? ' · ' + it.order.customFields.handoverSlot : '' }}</text>
+                <input
+                    v-if="needsCode(it.order)" class="code-input" v-model="it.code" type="number" maxlength="4"
+                    :placeholder="$t('riderDelivering.codePh')"
+                />
+                <text v-else class="batch-nocode">{{ $t('riderDelivering.batchNoCode') }}</text>
+            </view>
+            <view class="code-ops">
+                <button class="act" :disabled="batchBusy" @tap="confirmBatchPick">{{ $t('riderDelivering.batchConfirm') }}</button>
+                <button class="act ghost" @tap="cancelBatchPick">{{ $t('riderDelivering.codeCancel') }}</button>
+            </view>
+        </view>
+
                 <button class="act ghost" @tap="cancelCode">{{ $t('riderDelivering.codeCancel') }}</button>
             </view>
         </view>
@@ -136,6 +174,20 @@
                 >{{ t.label }}</view>
             </view>
             <textarea class="exc-note" v-model="excNote" :placeholder="$t('riderDelivering.excNotePh')" />
+        <!-- 货到付款实收金额（送达前必填）：金额按元输入，提交转分 -->
+        <view class="task-card" v-if="cashDialog">
+            <text class="gname">{{ $t('riderDelivering.cashTitle') }} · #{{ cashDialog.order.code }}</text>
+            <text class="gmeta">{{ $t('riderDelivering.cashHint').replace('{n}', fmt(cashDialog.expected)) }}</text>
+            <input
+                class="code-input cash-input" v-model="cashDialog.value" type="digit"
+                :placeholder="$t('riderDelivering.cashPh')"
+            />
+            <view class="code-ops">
+                <button class="act" @tap="confirmCash">{{ $t('riderDelivering.cashConfirm') }}</button>
+                <button class="act ghost" @tap="cancelCash">{{ $t('riderDelivering.cashCancel') }}</button>
+            </view>
+        </view>
+
             <view class="exc-photos">
                 <view class="shot" v-for="(p, i) in excPhotos" :key="i">
                     <image :src="p" mode="aspectFill" @tap="previewExcPhoto(i)" />
@@ -153,7 +205,7 @@ import { ref, computed } from 'vue';
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app';
 import { fetchMyTasks, fetchBuildingMap } from '../../api/queries/hall';
 import { riderCustomerContact } from '../../api/queries/rider';
-import { startTask, deliverTask, reportException, transferTask, rejectAssignment, resendHandoverCode } from '../../api/queries/task-actions';
+import { startTask, batchStartTasks, deliverTask, reportException, transferTask, rejectAssignment, resendHandoverCode, ownedArrivedTask, fetchCodInfo } from '../../api/queries/task-actions';
 import { riderReportLocation } from '../../api/mutations/campus';
 import { fetchRiderNav } from '../../api/queries/support';
 import { uploadCustomerAsset } from '../../api/mutations/upload';
@@ -234,6 +286,7 @@ const excSubmitting = ref(false);
 const excTypes = computed(() => EXC_TYPES
     .filter(t => t.statuses.includes(status(excTarget.value)))
     .map(t => ({ ...t, label: locale.t(`riderDelivering.${t.labelKey}`) })));
+import { groupPickupOrders, needsPickupPhoto as needsPickupPhotoOfCf } from '../../utils/relay';
 
 // 取餐码输入（两段接力防丢餐）：仅第一段已交接（后端生成 handoverCode）的接力单需要
 const codeDialog = ref<{ order: any; value: string; resolve: (v: string | null) => void } | null>(null);
@@ -251,6 +304,13 @@ function promptCode(o: any): Promise<string | null> {
 
 function cancelCode() {
     codeDialog.value?.resolve(null);
+/** 自营单（骑手端自营任务）：owned_dispatched 阶段由本骑手取货并送达 */
+const isOwned = (o: any) => o.customFields?.hallStatus === 'owned_dispatched';
+/** 自营 R1/R2：送到校园交接点即完成本段（不直达学生，无需送达照片） */
+const needsHandoverPoint = (o: any) => isOwned(o) && ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '');
+/** 接力单（R1/R2）：第一段送达交接点，第二段从交接点取货 */
+const relayOrder = (o: any) => ['R1', 'R2'].includes(String(o.customFields?.fulfillmentRoute ?? ''));
+
     codeDialog.value = null;
 }
 
@@ -298,6 +358,9 @@ function reportLocation() {
         },
         fail: () => { /* 未授权/定位失败静默跳过，下轮再试 */ },
     });
+    // P1-6 交接争议：丢餐/错拿（取货前后都可能发现）
+    { key: 'handover_lost', labelKey: 'excHandoverLost', statuses: ['assigned', 'in_progress'] },
+    { key: 'handover_wrong', labelKey: 'excHandoverWrong', statuses: ['assigned', 'in_progress'] },
 }
 
 function fmt(fen: number) { return (fen / 100).toFixed(2); }
@@ -372,13 +435,27 @@ async function startGroup(g: any) {
     busy.value = true;
     try {
         for (const o of g.orders.filter((x: any) => status(x) === 'assigned')) {
+/** P1-6 交接取证：滞留升级（≥2 档）或已报异常的争议单，取货必须拍照（后端同样强制） */
+function needsPickupPhoto(o: any) {
+    return needsPickupPhotoOfCf(o.customFields);
+}
+
             let code: string | undefined;
             if (needsCode(o)) {
                 const v = await promptCode(o);
                 if (v == null) return;   // 取消取餐码输入：整组中止（后续单保持待取货）
                 code = v;
             }
-            await startTask(o.id, code, o.channelToken);
+            let photos: string[] | undefined;
+            if (needsPickupPhoto(o)) {
+                try {
+                    photos = [await takePhoto()];
+                } catch {
+                    uni.showToast({ title: locale.t('riderDelivering.pickupPhotoRequired'), icon: 'none' });
+                    return;
+                }
+            }
+            await startTask(o.id, code, o.channelToken, photos);
         }
         uni.showToast({ title: locale.t('riderDelivering.started'), icon: 'none' });
     } catch (e: any) {
@@ -396,6 +473,46 @@ async function begin(o: any) {
         if (v == null) return;
         code = v;
     }
+// 货到付款实收金额（送达前必填）：与取餐码同样的 Promise 化输入框
+const cashDialog = ref<{ order: any; expected: number; value: string; resolve: (v: number | null) => void } | null>(null);
+
+/** 返回实收金额（分）；null = 用户取消 */
+function promptCash(o: any, expectedFen: number): Promise<number | null> {
+    return new Promise<number | null>(resolve => {
+        cashDialog.value = { order: o, expected: expectedFen, value: fmt(expectedFen), resolve };
+    });
+}
+
+function cancelCash() {
+    cashDialog.value?.resolve(null);
+    cashDialog.value = null;
+}
+
+function confirmCash() {
+    const d = cashDialog.value;
+    if (!d) return;
+    const yuan = Number(String(d.value ?? '').trim());
+    const fen = Math.round(yuan * 100);
+    if (!Number.isFinite(yuan) || !(fen > 0)) {
+        uni.showToast({ title: locale.t('riderDelivering.cashRequired'), icon: 'none' });
+        return;
+    }
+    d.resolve(fen);
+    cashDialog.value = null;
+}
+
+/** 送达前解析 COD 应收：undefined=无需收款，null=用户取消，数字=实收分（后端 deliver 仍会二次校验） */
+async function resolveCash(o: any): Promise<number | null | undefined> {
+    let info: { required: boolean; amount: number } | null = null;
+    try {
+        info = await fetchCodInfo(o.id, o.channelToken);
+    } catch {
+        return undefined;
+    }
+    if (!info?.required) return undefined;
+    return promptCash(o, Number(info.amount ?? 0));
+}
+
     busy.value = true;
     try {
         await startTask(o.id, code, o.channelToken);
@@ -433,12 +550,22 @@ async function deliverGroup(g: any) {
     const targets = g.orders.filter((o: any) => checked.value.has(String(o.id)) && status(o) === 'in_progress');
     if (!targets.length) return;
     try {
-        const photo = await takePhoto();   // 送达拍照必填（spec §6.2.2），批量共用一张
+        // COD 实收先逐单确认（取消则整组中止），再统一拍照存证
+        const cashMap = new Map<string, number>();
+        for (const o of targets) {
+            if (needsHandoverPoint(o)) continue;
+            const cash = await resolveCash(o);
+            if (cash === null) return;
+            if (cash != null) cashMap.set(String(o.id), cash);
+        }
+        const needPhoto = targets.some((o: any) => !needsHandoverPoint(o));
+        const photo = needPhoto ? await takePhoto() : '';   // 送达拍照必填（spec §6.2.2），批量共用一张
         busy.value = true;
         let ok = 0;
         for (const o of targets) {
             try {
-                await deliverTask(o.id, [photo], undefined, o.channelToken);
+                if (needsHandoverPoint(o)) await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
+                else await deliverTask(o.id, [photo], undefined, o.channelToken, cashMap.get(String(o.id)));
                 checked.value.delete(String(o.id));
                 ok++;
             } catch { /* 单单失败不阻断其余子单，refresh 后状态如实 */ }
@@ -459,7 +586,7 @@ async function deliverOne(o: any) {
     try {
         const photo = await takePhoto();
         busy.value = true;
-        await deliverTask(o.id, [photo], undefined, o.channelToken);
+        await deliverTask(o.id, [photo], undefined, o.channelToken, cash);
         uni.showToast({ title: locale.t('riderDelivering.deliveredOne'), icon: 'success' });
     } catch (e: any) {
         if (e?.message !== 'cancel') {
@@ -528,6 +655,15 @@ async function openNav(o: any) {
                 label: locale.t('riderDelivering.navBuilding'),
                 lat: Number(nav.buildingLat),
                 lng: Number(nav.buildingLng),
+    let photos: string[] | undefined;
+    if (needsPickupPhoto(o)) {
+        try {
+            photos = [await takePhoto()];
+        } catch {
+            uni.showToast({ title: locale.t('riderDelivering.pickupPhotoRequired'), icon: 'none' });
+            return;
+        }
+    }
                 name: nav.buildingName || locale.t('riderDelivering.navBuilding'),
                 address: nav.buildingDetail || '',
             });
@@ -540,6 +676,67 @@ async function openNav(o: any) {
             latitude: t.lat,
             longitude: t.lng,
             name: t.name,
+/* ===== 同交接点批量取货（P1-3）：按渠道+交接点分组，一次提交多单 ===== */
+const batchDialog = ref<{
+    point: string;
+    channelToken: string;
+    items: Array<{ order: any; code: string }>;
+} | null>(null);
+const batchBusy = ref(false);
+
+/** 待取货且同渠道同交接点 ≥2 单才展示批量入口（交接码仍逐单校验） */
+const pickupGroups = computed(() => groupPickupOrders(tasks.value));
+
+function openBatchPick(g: { point: string; channelToken: string; channelName: string; orders: any[] }) {
+    batchDialog.value = {
+        point: `${g.channelName ? g.channelName + ' · ' : ''}${g.point}`,
+        channelToken: g.channelToken,
+        items: g.orders.map(o => ({ order: o, code: '' })),
+    };
+}
+
+function cancelBatchPick() {
+    batchDialog.value = null;
+}
+
+async function confirmBatchPick() {
+    const d = batchDialog.value;
+    if (!d || batchBusy.value) return;
+    for (const it of d.items) {
+        if (!needsCode(it.order)) continue;
+        if (String(it.code ?? '').trim().length !== 4) {
+            uni.showToast({ title: locale.t('riderDelivering.codeRequired'), icon: 'none' });
+            return;
+        }
+    }
+    batchBusy.value = true;
+    try {
+        const res = await batchStartTasks(
+            d.items.map(it => ({ orderId: String(it.order.id), code: String(it.code ?? '').trim() || undefined })),
+            d.channelToken,
+        );
+        const okCount = res.filter(r => r.ok).length;
+        const failed = res.find(r => !r.ok);
+        const doneText = locale.t('riderDelivering.batchDone').replace('{n}', String(okCount));
+        uni.showToast({
+            title: (failed ? `${doneText} · ${failed.message || locale.t('riderDelivering.opFail')}` : doneText).slice(0, 40),
+            icon: 'none',
+        });
+        if (!failed) batchDialog.value = null;
+        else {
+            // 失败单保留在弹窗里（已成功的单移除以避免重复提交）
+            const okIds = new Set(res.filter(r => r.ok).map(r => String(r.orderId)));
+            d.items = d.items.filter(it => !okIds.has(String(it.order.id)));
+            if (!d.items.length) batchDialog.value = null;
+        }
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.opFail'), icon: 'none' });
+    } finally {
+        batchBusy.value = false;
+        await refresh();
+    }
+}
+
             address: t.address,
         });
         if (targets.length === 1) { go(targets[0]); return; }
@@ -590,6 +787,8 @@ async function contactCustomer(o: any) {
     }
 }
 
+        const cash = await resolveCash(o);   // COD 单先确认实收金额（取消则中止）
+        if (cash === null) return;
 function openExcPanel(o: any) {
     excTarget.value = o;
     excPanelOpen.value = true;
@@ -604,6 +803,20 @@ function previewExcPhoto(i: number) {
 async function addExcPhoto() {
     try {
         const photo = await takePhoto();
+/** 自营 R1/R2：送达校园交接点（订单入厅等待拾光传信者接力，无需送达照片） */
+async function ownedArrive(o: any) {
+    busy.value = true;
+    try {
+        await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
+        uni.showToast({ title: locale.t('riderDelivering.deliverHandoverDone'), icon: 'none' });
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverHandoverFail'), icon: 'none' });
+    } finally {
+        busy.value = false;
+        await refresh();
+    }
+}
+
         if (excPhotos.value.length < 3) excPhotos.value.push(photo);
     } catch (e: any) {
         if (e?.message !== 'cancel') {
@@ -713,3 +926,20 @@ async function submitException() {
 .done-zone { font-size: 24rpx; color: $text-muted; }
 .done-amt { font-size: 28rpx; font-weight: 600; color: #0a8f4d; }
 </style>
+.owned-tag { margin-left: 8rpx; font-size: 20rpx; color: #7c3aed; background: rgba(124, 58, 237, .12); padding: 2rpx 12rpx; border-radius: 999rpx; }
+/* 实收金额：普通数字，不需要取餐码的宽字距；显式高度避免 uni-input 内层输入框被裁切 */
+.cash-input { font-size: 36rpx; letter-spacing: 0; height: 96rpx; line-height: 96rpx; padding: 0 24rpx; }
+/* 批量取货：交接点分组 + 逐单交接码输入 */
+.batch-group { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin: 12rpx 0; }
+.batch-group .act { width: auto; margin: 0; }
+.batch-row { display: flex; align-items: center; gap: 16rpx; margin: 12rpx 0; }
+.batch-code { flex: 1; font-size: 26rpx; color: #333; }
+.batch-row .code-input { flex: 1; width: auto; margin: 0; font-size: 32rpx; letter-spacing: 8rpx; }
+.batch-nocode { color: #999; font-size: 24rpx; }
+
+/* 全程路线地图覆盖层 */
+.track-mask { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 999; background: #000; display: flex; flex-direction: column; }
+.track-map { flex: 1; width: 100%; }
+.track-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40rpx; text-align: center; font-size: 26rpx; color: #fff; }
+.track-bar { display: flex; align-items: center; gap: 16rpx; padding: 20rpx 24rpx; background: $surface; }
+.track-src { flex: 1; font-size: 24rpx; color: $text-muted; }

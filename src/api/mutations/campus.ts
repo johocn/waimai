@@ -49,6 +49,7 @@ export const CAMPUS_ORDER_RIDER = gql`
             deliveryStatus
             distanceMeters
             etaMinutes
+            relayStage
             location { lat lng }
             destination { name detail lat lng }
         }

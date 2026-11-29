@@ -33,7 +33,7 @@ export const CAMPUS_ZONES = gql`
 `;
 
 export const CAMPUS_BUILDINGS = gql`
-    query campusBuildings($zoneId: ID) { campusBuildings(zoneId: $zoneId) { id name detail zoneId hasCoords } }
+    query campusBuildings($zoneId: ID) { campusBuildings(zoneId: $zoneId) { id name detail zoneId hasCoords lat lng } }
 `;
 
 export const CAMPUS_SHOP_SLOTS = gql`

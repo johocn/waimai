@@ -12,9 +12,11 @@ export interface StoreLike {
     minOrderAmount?: number | null;
     deliveryFee?: number | null;
     promoText?: string;
+    /** 当前定位到门店的直线距离（米）；null=门店未配置坐标或定位不可用 */
+    distanceM?: number | null;
 }
 
-export type StoreSort = 'default' | 'fastest' | 'minOrder' | 'freeDelivery';
+export type StoreSort = 'default' | 'distance' | 'fastest' | 'minOrder' | 'freeDelivery';
 
 export interface StoreFilterOptions {
     /** 仅营业中 */
@@ -62,6 +64,9 @@ export function sortStores(list: StoreLike[], sort: StoreSort, favoriteIds: stri
     const favFirst = (a: StoreLike, b: StoreLike) =>
         Number(favSet.has(String(b.channelId))) - Number(favSet.has(String(a.channelId)));
     const out = [...list];
+    if (sort === 'distance') {
+        return out.sort((a, b) => favFirst(a, b) || (a.distanceM ?? Infinity) - (b.distanceM ?? Infinity));
+    }
     if (sort === 'fastest') {
         return out.sort((a, b) => favFirst(a, b) || (a.deliveryMinutes ?? Infinity) - (b.deliveryMinutes ?? Infinity));
     }

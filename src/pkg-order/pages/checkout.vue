@@ -474,6 +474,7 @@ import { upsellGapFen, upsellPick, upsellPct, type UpsellItem } from '../../util
 import { filterCampusRoutes } from '../../utils/errand';
 import { pickDefaultCampusAddress, isValidCampusTarget, parseInvoiceTitles, type InvoiceTitle } from '../../utils/profile-mapping';
 import { useAuthStore } from '../../stores/auth';
+import { getCurrentPosition, distanceMeters } from '../../utils/geo';
 import { useLocaleStore } from '../../stores/locale';
 import { ADDRESS_LABELS, addressLabelKey } from '../../utils/addressLabel';
 import { useFavoritesStore } from '../../stores/favorites';
@@ -808,24 +809,79 @@ function saveTargetOptions() {
 }
 
 async function loadCampusData() {
+/** 按当前定位在所有楼栋中找最近的一栋（跨分区）；定位不可用/楼栋无坐标返回 null */
+async function locateNearestCampusTarget(): Promise<{ zoneId: string; buildingId: string } | null> {
+    try {
+        const pos = await getCurrentPosition();
+        if (!pos) return null;
+        const all = await fetchBuildings();
+        let best: { zoneId: string; buildingId: string; distance: number } | null = null;
+        for (const b of all) {
+            const d = distanceMeters(pos, b);
+            if (d == null) continue;
+            if (!best || d < best.distance) {
+                best = { zoneId: String(b.zoneId), buildingId: String(b.id), distance: d };
+            }
+        }
+        return best ? { zoneId: best.zoneId, buildingId: best.buildingId } : null;
+    } catch {
+        return null;
+    }
+}
+
+/** 当前分区楼栋按离我距离升序，便于手动切换；坐标缺失排最后 */
+async function sortBuildingsByDistance() {
+    try {
+        const pos = await getCurrentPosition();
+        if (!pos || buildings.value.length < 2) return;
+        buildings.value = [...buildings.value].sort((a: any, b: any) => {
+            const da = distanceMeters(pos, a);
+            const db = distanceMeters(pos, b);
+            return (da ?? Infinity) - (db ?? Infinity);
+        });
+    } catch {
+        /* 排序失败保持原顺序 */
+    }
+}
+
+/** 就近选中的目标写入本机偏好，首页「当前配送楼栋」条同步展示 */
+function saveNearestTarget(target: { zoneId: string; buildingId: string }) {
+    const zone = zones.value.find((z: any) => String(z.id) === String(target.zoneId));
+    const building = buildings.value.find((b: any) => String(b.id) === String(target.buildingId));
+    uni.setStorageSync('delivery_target', JSON.stringify({
+        zoneId: target.zoneId,
+        zoneName: zone?.name ?? '',
+        buildingId: target.buildingId,
+        buildingName: building?.name ?? '',
+        at: Date.now(),
+    }));
+}
+
     zonesLoading.value = true;
     try {
         zones.value = await fetchZones();
         if (zones.value.length) {
-            // 预选优先级：本地最近选的楼栋（命中本店配置）→ 默认校园地址 → 第一分区/首楼
+            // 预选优先级：定位就近楼栋 → 本地最近选的楼栋（命中本店配置）→ 默认校园地址 → 第一分区/首楼
+            const nearest = await locateNearestCampusTarget();
             const local = readLocalJSON('delivery_target');
             const localZone = local?.zoneId
                 ? zones.value.find((z: any) => String(z.id) === String(local.zoneId))
                 : null;
-            const hit = localZone
-                ? { zoneId: String(local.zoneId), buildingId: String(local.buildingId ?? '') }
-                : await applyDefaultAddress();
-            const target = localZone || zones.value[0];
-            await chooseZone(target);
+            const hit = nearest
+                ? nearest
+                : localZone
+                    ? { zoneId: String(local.zoneId), buildingId: String(local.buildingId ?? '') }
+                    : await applyDefaultAddress();
+            const target = nearest
+                ? zones.value.find((z: any) => String(z.id) === String(nearest.zoneId))
+                : (localZone || zones.value[0]);
+            if (target) await chooseZone(target);
             if (hit && buildings.value.some((b: any) => String(b.id) === String(hit.buildingId))) {
-                buildingId.value = hit.buildingId; // chooseZone 默认选首楼，纠正回偏好/默认地址楼栋
+                buildingId.value = hit.buildingId; // chooseZone 默认选首楼，纠正回就近/偏好/默认地址楼栋
+                if (nearest) saveNearestTarget(nearest);
             }
         }
+            await sortBuildingsByDistance();
         slots.value = await fetchSlots();
     } catch (e) { zones.value = []; }
     zonesLoading.value = false;

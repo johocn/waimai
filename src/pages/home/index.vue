@@ -250,6 +250,7 @@
                 ><text class="pico">{{ tagIcon(t) }}</text>{{ tagLabel(t) }}</view>
             </scroll-view>
             <scroll-view scroll-x class="sortbar" v-if="!keyword">
+                <view class="sort-chip" :class="{ on: sortBy === 'distance' }" @tap="sortBy = 'distance'">{{ $t('home.sortDistance') }}</view>
                 <view class="sort-chip" :class="{ on: sortBy === 'default' }" @tap="sortBy = 'default'">{{ $t('home.sortDefault') }}</view>
                 <view class="sort-chip" :class="{ on: sortBy === 'fastest' }" @tap="sortBy = 'fastest'">{{ $t('home.sortFastest') }}</view>
                 <view class="sort-chip" :class="{ on: sortBy === 'minOrder' }" @tap="sortBy = 'minOrder'">{{ $t('home.sortMinOrder') }}</view>
@@ -505,6 +506,7 @@ import { getPublishedContent, type ContentItemPublic } from '../../api/queries/o
 import { readSearchHistory, pushSearchHistory, clearSearchHistory, buildHotWords, matchesProduct, similarKeywords, fallbackCategories, cleanKeyword } from '../../utils/search';
 import { filterStores, applyStoreFilters, sortStores, type StoreSort, type StoreFilterOptions } from '../../utils/store-filter';
 import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
+import { getCurrentPosition, distanceMeters } from '../../utils/geo';
 import { getStoreStatus, type StoreOpenState } from '../../utils/store-status';
 import { isWatched, watchStore, unwatchStore, openedWatched, type OpenedStore } from '../../utils/open-watch';
 import { currentMealSlot, recommendStores } from '../../utils/time-slot';
@@ -532,7 +534,7 @@ const keyword = ref('');
 const activeTag = ref('全部');
 const loading = ref(true);
 const stores = ref<any[]>([]);
-const sortBy = ref<StoreSort>('default');
+const sortBy = ref<StoreSort>('distance');
 const filterOpen = ref(false);
 const filters = ref<StoreFilterOptions>({});
 
@@ -1147,11 +1149,26 @@ async function load() {
     loading.value = true;
     try {
         const list = await fetchStoreList();
-        stores.value = list.map((s: any) => ({ ...s, name: storeDisplayName(s.name) }));
+        stores.value = list.map((s: any) => ({ ...s, name: storeDisplayName(s.name), distanceM: null }));
+        void attachStoreDistances();
         // 远端商品收藏只存 id：用渠道商品列表回填名称/图/价（失败静默，不阻塞首页）
         void favorites.hydrateVariantMeta(stores.value);
     } finally { loading.value = false; }
 }
+/** 首页外卖排名按地理位置：定位成功后回填每店距离，默认按距离升序（定位失败保持原顺序） */
+async function attachStoreDistances() {
+    try {
+        const pos = await getCurrentPosition();
+        if (!pos) return;
+        stores.value = stores.value.map((s: any) => ({
+            ...s,
+            distanceM: distanceMeters(pos, { lat: s.storeLat, lng: s.storeLng }),
+        }));
+    } catch {
+        /* 定位失败不阻断首页 */
+    }
+}
+
 
 function enterStore(s: any) {
     if (s.paused) return uni.showToast({ title: locale.t('home.shopPaused'), icon: 'none' });

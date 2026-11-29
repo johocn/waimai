@@ -10,7 +10,7 @@ export const WAIMAI_STORE_LIST = gql`
         waimaiStoreList {
             channelId name logo tags monthlySales promoText paused openNow routesEnabled r1Available businessHours
             closedToday closureNote
-            deliveryMinutes minOrderAmount deliveryFee storeAddress storePhone storeNotice errandBaseFee freeShippingThreshold
+            deliveryMinutes minOrderAmount deliveryFee storeAddress storeLat storeLng storePhone storeNotice errandBaseFee freeShippingThreshold
             deliveryFeeTiers
             foodLicenseNo foodLicenseImage foodLicenseExpiry foodSafetyGrade foodSafetyCommitmentImage kitchenLiveUrl kitchenLiveEnabled
             packingFeeEnabled packingFeeMode packingFeeAmount packingFeeCap packingFeeLabel

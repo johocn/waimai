@@ -1,0 +1,123 @@
+// 唯一部署入口：校园外卖 H5 → www.yourbao.cn/waimai/（nginx location /waimai/）。
+//
+// 为什么必须走这里：2026-11-08 曾把本产物手工解包到 h.joho.cn 站点根，
+// 覆盖了星枢统一关系中心（TAdmin），导致 www.youshop.cn 的 SSO 登录白屏。
+// 目标目录现为 root 所有，手工 scp/tar 会 Permission denied；
+// 本脚本会校验产物身份（__UNI__WAIMAI）与 base(/waimai/)，装错包直接中止。
+//
+// 用法：
+//   node scripts/deploy-h5.mjs                 # 构建 + 部署 + 自检
+//   node scripts/deploy-h5.mjs --skip-build    # 用现有 dist/build/h5 直接部署
+//   node scripts/deploy-h5.mjs --dry-run       # 只构建+校验产物，不上服务器
+// 环境变量：DEPLOY_HOST=SSH 别名（默认 joho）
+
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const BUILD = path.join(ROOT, "dist", "build", "h5");
+const HOST = process.env.DEPLOY_HOST || "joho";
+const TARGET = "/opt/1panel/apps/openresty/openresty/www/sites/e.joho.cn/yourbao/waimai";
+const APP_ID = "__UNI__WAIMAI"; // 必须与 waimai/src/manifest.json 一致
+const TITLE = "拾光达";
+const SITE_OWNER = `站点归属：waimai（校园外卖 H5，nginx location /waimai/）
+禁止把本产物部署到 h.joho.cn 站点根（那里是 TAdmin/星枢统一关系中心）
+此文件由 waimai/scripts/deploy-h5.mjs 管理
+`;
+
+const args = new Set(process.argv.slice(2));
+const skipBuild = args.has("--skip-build");
+const dryRun = args.has("--dry-run");
+
+function sh(cmd) {
+  const r = spawnSync(cmd, { shell: true, stdio: "inherit", cwd: ROOT });
+  if (r.status !== 0) throw new Error(`命令失败(${r.status}): ${cmd}`);
+}
+function fail(msg) {
+  console.error(`[deploy] ✗ ${msg}`);
+  process.exit(1);
+}
+
+if (!skipBuild) {
+  console.log("[deploy] 构建 waimai H5 …");
+  sh("npm run build:h5");
+}
+if (!existsSync(path.join(BUILD, "index.html"))) fail(`未找到构建产物：${BUILD}`);
+
+// 产物身份 + 路由 base 校验（base 必须 /waimai/，否则部署后全站 404）
+const html = readFileSync(path.join(BUILD, "index.html"), "utf8");
+const entry = (html.match(/assets\/index-[^"]+\.js/) || [])[0];
+if (!entry) fail("index.html 未引用入口 JS");
+if (!html.includes("/waimai/assets/")) fail("产物不是以 base=/waimai/ 构建，拒绝部署");
+if (!readFileSync(path.join(BUILD, entry), "utf8").includes(APP_ID)) {
+  fail(`产物 appId 不是 waimai(${APP_ID})，拒绝部署`);
+}
+if (!readdirSync(path.join(BUILD, "assets")).some((f) => f.startsWith("waimai."))) {
+  fail("产物缺少 waimai 分块，拒绝部署");
+}
+console.log(`[deploy] 产物校验通过：${entry} / appId=${APP_ID} / base=/waimai/`);
+
+if (dryRun) {
+  console.log("[deploy] --dry-run：仅校验，不部署");
+  process.exit(0);
+}
+
+// 暂存：写入归属声明（中文在本地处理，避免远端编码问题）
+const stage = mkdtempSync(path.join(tmpdir(), "waimai-h5-"));
+cpSync(BUILD, stage, { recursive: true });
+writeFileSync(path.join(stage, ".site-owner"), SITE_OWNER, "utf8");
+
+const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+const pkgName = `waimai-h5-${ts}.tgz`;
+const pkgPath = path.join(tmpdir(), pkgName);
+sh(`tar -czf "${pkgPath}" -C "${stage}" .`);
+rmSync(stage, { recursive: true, force: true });
+
+console.log(`[deploy] 上传 ${pkgName} → ${HOST}:/tmp/`);
+sh(`scp "${pkgPath}" ${HOST}:/tmp/${pkgName}`);
+
+const remote = `#!/bin/bash
+set -e
+TARGET=${TARGET}
+PKG=/tmp/${pkgName}
+TS=${ts}
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+
+# 1) 服务器侧二次校验身份与 base
+tar -xzf "$PKG" -C "$STAGE"
+ENTRY=$(grep -o 'assets/index-[^"]*\\.js' "$STAGE/index.html" | head -1)
+grep -q '${APP_ID}' "$STAGE/$ENTRY" || { echo "[deploy] ✗ 包内不是 waimai 产物，中止"; exit 2; }
+grep -q '/waimai/assets/' "$STAGE/index.html" || { echo "[deploy] ✗ base 不是 /waimai/，中止"; exit 2; }
+
+# 2) 备份并原子替换
+sudo rm -rf "$TARGET.bak-$TS"
+if [ -d "$TARGET" ]; then sudo mv "$TARGET" "$TARGET.bak-$TS"; fi
+sudo mkdir -p "$TARGET"
+sudo tar -xzf "$PKG" -C "$TARGET"
+sudo chown -R root:root "$TARGET"
+sudo chmod -R go-w "$TARGET"
+
+# 3) 自检：入口 200 / 入口 JS 200 / 标题
+ok=1
+code=$(curl -s -o /dev/null -w '%{http_code}' https://www.yourbao.cn/waimai/) || code=000
+[ "$code" = "200" ] || ok=0
+JS=$(curl -fsS https://www.yourbao.cn/waimai/ | grep -o 'waimai/assets/index-[^"]*\\.js' | head -1)
+[ -n "$JS" ] && curl -fsS -o /dev/null "https://www.yourbao.cn/$JS" || ok=0
+if [ "$ok" != "1" ]; then
+  echo "[deploy] ✗ 自检失败，自动回滚"
+  sudo rm -rf "$TARGET"
+  [ -d "$TARGET.bak-$TS" ] && sudo mv "$TARGET.bak-$TS" "$TARGET"
+  exit 3
+fi
+
+# 4) 只保留最近 3 份备份
+ls -dt "$TARGET".bak-* 2>/dev/null | tail -n +4 | xargs -r sudo rm -rf
+echo "[deploy] ✓ 已部署并通过自检；备份：$TARGET.bak-$TS"
+`;
+const b64 = Buffer.from(remote, "utf8").toString("base64");
+sh(`ssh ${HOST} "echo ${b64} | base64 -d | bash"`);
+console.log(`[deploy] 完成。回滚：sudo rm -rf ${TARGET} && sudo mv ${TARGET}.bak-${ts} ${TARGET}`);

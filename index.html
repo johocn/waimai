@@ -6,6 +6,12 @@
   <title></title>
   <!--preload-links-->
   <!--app-context-->
+  <script>
+    // 兼容旧链接：骑手大厅在分包内，真实路径是 #/pkg-rider/pages/rider-home
+    if (location.hash.indexOf('#/pages/rider-home') === 0) {
+      location.replace(location.pathname + location.search + '#/pkg-rider/pages/rider-home');
+    }
+  </script>
 </head>
 <body>
   <div id="app"><!--app-html--></div>

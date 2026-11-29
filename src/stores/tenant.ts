@@ -25,16 +25,27 @@ export const useTenantStore = defineStore('tenant', () => {
         return null;
     }
 
+    /** 本站自己的渠道 token 存储键；不能复用 tenant_code（同源其他站点应用往里写的是渠道 code） */
+    const TOKEN_STORAGE_KEY = 'waimai_tenant_token';
+
+    /** 渠道 code（如 __default_channel__ / default / t21）不是 token，不能放进 vendure-token 请求头 */
+    function isUsableChannelToken(v: string): boolean {
+        return !!v && v !== 'default' && !v.includes('__');
+    }
+
     async function initTenant() {
-        // 租户来源优先级：?tenant= > storage > VITE_CHANNEL_TOKEN env 兜底。
-        // waimai 单站点形态，无域名→渠道映射需求；无效 token 后端会静默落默认渠道，无需前端校验。
+        // 租户来源优先级：?tenant= > 本站存储 > VITE_CHANNEL_TOKEN env 兜底。
+        // 注意：同源下的 vshop/youshop 会往 tenant_code 写「渠道 code」，若误当 token 用，
+        // 所有请求都会报 CHANNEL_NOT_FOUND（表现为登录失败），故只读本站命名空间键。
         const fromUrl = resolveTenantFromUrl();
-        const stored = fromUrl ? null : (uni.getStorageSync('tenant_code') as string) || null;
-        const code = fromUrl || stored || (import.meta.env.VITE_CHANNEL_TOKEN as string) || 'default';
+        const stored = fromUrl ? null : (uni.getStorageSync(TOKEN_STORAGE_KEY) as string) || null;
+        const envToken = (import.meta.env.VITE_CHANNEL_TOKEN as string) || '';
+        const candidate = fromUrl || stored || envToken;
+        const code = isUsableChannelToken(candidate)
+            ? candidate
+            : (isUsableChannelToken(envToken) ? envToken : 'default');
         tenantCode.value = code;
-        if (code && code !== 'default') {
-            token.value = code;
-        }
+        token.value = code === 'default' ? '' : code;
         tenantReady.value = true;
     }
 

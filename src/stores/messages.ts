@@ -44,6 +44,9 @@ export const useMessagesStore = defineStore('messages', () => {
                 getMyUnreadMessageCount(),
             ]);
             items.value = list.status === 'fulfilled' ? (list.value.items || []) : [];
+            if (list.status === 'rejected') {
+                console.warn('[messages] load failed', list.reason);
+            }
             if (unread.status === 'fulfilled') {
                 unreadCount.value = unread.value;
             } else {

@@ -270,6 +270,7 @@
       <button v-if="canAfterSale" class="action-btn" @click="goAfterSale">{{ $t('orderDetail.afterSaleBtn') }}</button>
       <button v-if="canInvoice" class="action-btn" @click="openInvoice">{{ $t('orderDetail.invoice') }}</button>
       <button v-if="canCancel" class="action-btn action-btn--ghost" @click="cancelOrder">{{ $t('orderDetail.cancelBtn') }}</button>
+      <button v-if="canReview" class="action-btn" @click="goOrderReview">{{ orderReview ? $t('orderDetail.orderReviewView') : $t('orderDetail.orderReviewBtn') }}</button>
       <button v-if="canReview" class="action-btn" @click="goReview">{{ $t('orderDetail.reviewBtn') }}</button>
       <button class="action-btn" @click="goSupportChat">{{ $t('orderDetail.supportChatBtn') }}</button>
       <button class="action-btn action-btn--primary" @click="reorder">{{ $t('orderDetail.reorderBtn') }}</button>
@@ -405,6 +406,7 @@ import { useLocaleStore } from '../../stores/locale';
 import VImage from '../../components/VImage.vue';
 import LoadingSkeleton from '../../components/LoadingSkeleton.vue';
 import { addonDisplayText } from '../../utils/addon-fee';
+import { fetchOrderReview } from '../../api/queries/order-review';
 
 /** 加料展示（P1-2）：行内只存组名/选项名引用，如「加蛋 / 加辣」 */
 function lineAddonsText(line: any): string {
@@ -415,6 +417,8 @@ const tenant = useTenantStore();
 const cart = useCartStore();
 const auth = useAuthStore();
 const order = ref<any>(null);
+/** 本单我的订单评价（null=未评价）：送达后展示「评价本单 / 查看本单评价」入口 */
+const orderReview = ref<any>(null);
 const trackingNo = ref('');
 const rider = ref<{ realName: string; credit: number; phone?: string | null; distanceMeters?: number | null; etaMinutes?: number | null; location?: { lat: number; lng: number } | null } | null>(null);
 // plan 2.2：骑手 Marker（callout 显示骑手姓名 + 送往楼栋，目标楼栋无经纬度以文字标注）
@@ -773,6 +777,7 @@ onMounted(async () => {
     const pages = getCurrentPages(); const page = pages[pages.length - 1] as any;
     const code = page?.options?.code; if (!code) return;
     try { const res: any = await getOrderByCode(code); order.value = res.orderByCode; } catch (e) { console.error(e); }
+    void loadOrderReview();
     // 售后单查询（整单维度，client-side 按 orderId 过滤）；旧 returnTrackingNo 死查询已移除
     try {
         const mine = await fetchMyAfterSales();
@@ -1033,6 +1038,16 @@ function confirmReceive() {
     });
 }
 function cancelOrder() { uni.showModal({ title: locale.t('orderDetail.cancelBtn'), content: locale.t('orderDetail.cancelConfirm'), success: async (r: any) => { if (r.confirm) { try { const client = getGraphQLClient(); await client.request(`mutation CancelMyOrder($orderId: ID!) { cancelMyOrder(orderId: $orderId) { id state } }`, { orderId: order.value.id }); uni.showToast({ title: locale.t('orderDetail.cancelled') }); order.value.state = 'Cancelled'; stopRiderPolling(); } catch (e: any) { uni.showToast({ title: e?.response?.errors?.[0]?.message || e.message, icon: 'none' }); } } } }); }
+// 订单级评价（一单一评）：送达后加载已有评价，决定按钮文案
+async function loadOrderReview() {
+    if (!order.value?.id) return;
+    if (!['Delivered', 'Completed'].includes(String(order.value.state ?? ''))) return;
+    try { orderReview.value = await fetchOrderReview(String(order.value.id)); } catch (e) { orderReview.value = null; }
+}
+function goOrderReview() {
+    if (!order.value?.id) return;
+    uni.navigateTo({ url: `/pkg-order/pages/order-review?orderId=${order.value.id}` });
+}
 // 去评价：默认带第一个商品行（同一行同一客户只能评一次，后端防重）
 function goReview() {
     const line = order.value?.lines?.[0];

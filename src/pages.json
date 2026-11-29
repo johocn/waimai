@@ -17,6 +17,7 @@
                 { "path": "pages/rider-tracking", "style": { "navigationBarTitleText": "%nav.riderTracking%", "navigationStyle": "custom" } },
                 { "path": "pages/pay-result", "style": { "navigationBarTitleText": "%nav.payResult%" } },
                 { "path": "pages/review-create", "style": { "navigationBarTitleText": "%nav.review%" } },
+                { "path": "pages/order-review", "style": { "navigationBarTitleText": "%nav.orderReview%" } },
                 { "path": "pages/after-sale-create", "style": { "navigationBarTitleText": "%nav.aftersaleCreate%" } },
                 { "path": "pages/after-sale-detail", "style": { "navigationBarTitleText": "%nav.aftersaleDetail%" } },
                 { "path": "pages/after-sales", "style": { "navigationBarTitleText": "%nav.afterSales%" } },

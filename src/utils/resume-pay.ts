@@ -101,7 +101,7 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
             });
             if (!result.success) {
                 // 用户取消/失败：取消该笔 payment，让订单回到可支付状态（失败不阻断）
-                try { await client.request(`mutation CancelPay($paymentId: ID!) { cancelPayment(paymentId: $paymentId) { ... on Order { id state } ... on ErrorResult { errorCode message } } }`, { paymentId: lastPayment?.id }); } catch (e) { console.warn('[resume-pay] cancelPayment failed', e); }
+                try { await client.request(`mutation CancelPay($id: ID!) { cancelPayment(id: $id) { ... on Payment { id state } ... on ErrorResult { errorCode message } } }`, { id: lastPayment?.id }); } catch (e) { console.warn('[resume-pay] cancelPayment failed', e); }
                 return { status: 'fail', message: result.message, code };
             }
             const settled = await pollOrderSettled(client, paid?.code ?? code);

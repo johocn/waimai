@@ -42,7 +42,7 @@ export async function addPaymentToOrder(method: string, metadata?: Record<string
 export async function cancelPayment(paymentId: string) {
     const client = getGraphQLClient();
     return client.request(`
-        mutation CancelPay($paymentId: ID!) { cancelPayment(paymentId: $paymentId) { ... on Order { id state } ... on ErrorResult { errorCode message } } }`, { paymentId });
+        mutation CancelPay($id: ID!) { cancelPayment(id: $id) { ... on Payment { id state } ... on ErrorResult { errorCode message } } }`, { id: paymentId });
 }
 
 export async function setCustomerForOrder(input: any) {

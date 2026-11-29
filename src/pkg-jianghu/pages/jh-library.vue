@@ -151,8 +151,9 @@
 
                 <!-- 自定义技能 UGC 审核闭环（高级客户自定义技能 + 人工审核） -->
                 <view v-if="opTab === '技能'" class="ugc">
-                    <text class="ugc-t">自定义技能 · 提交后进入人工审核（pending → approved / rejected）</text>
-                    <view class="ugc-form">
+                    <text class="ugc-t" v-if="!FEATURE_JIANGHU_UGC">自定义技能功能即将开放，敬请期待；已入库技能仍可在「藏 / 传」中选择。</text>
+                    <text class="ugc-t" v-else>自定义技能 · 提交后进入人工审核（pending → approved / rejected）</text>
+                    <view v-if="FEATURE_JIANGHU_UGC" class="ugc-form">
                         <view class="ugc-cats">
                             <view v-for="c in SKILL_CATEGORIES" :key="c.id" class="ugc-cat" :class="{ on: ugc.cat === c.id }" @tap="ugc.cat = c.id">{{ c.name }}</view>
                         </view>
@@ -174,7 +175,7 @@
                                 <text class="ubtn" @tap="useSkill(s.id)">{{ s.status === 'approved' ? '演练(生效)' : '演练(失败+反噬)' }}</text>
                             </view>
                         </view>
-                        <text v-if="!mySkills.length" class="ugc-none">还没有提交过自定义技能；approved 后将出现在「藏/传」选择器。</text>
+                        <text v-if="!mySkills.length" class="ugc-none">暂无数据：还没有提交过自定义技能{{ FEATURE_JIANGHU_UGC ? '；approved 后将出现在「藏/传」选择器。' : '（功能即将开放）。' }}</text>
                     </view>
                 </view>
             </view>
@@ -199,7 +200,7 @@
                         <text class="bp-d">{{ pr.effect }}</text>
                     </view>
                 </view>
-                <text v-if="!ownedProps.length" class="bag-n">尚未持有道具，去「人物故事会」找说书人领取。</text>
+                <text v-if="!ownedProps.length" class="bag-n">暂无数据：尚未持有道具，去「人物故事会」找说书人领取{{ jh.inventoryOffline ? '（道具功能即将开放）' : '' }}。</text>
                 <text class="bag-h">未持有（{{ missingProps.length }}）· 需机缘解锁</text>
                 <view class="bag-props">
                     <view v-for="pr in missingProps" :key="pr.id" class="bag-prop off">
@@ -434,6 +435,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue';
 import { onHide, onShow } from '@dcloudio/uni-app';
 import { useJianghuStore } from '../../stores/jianghu';
+import { FEATURE_JIANGHU_UGC } from '../../config/features';
 import type { DeadDropMarker } from '../../types/jianghu';
 import { CODEBOOK, contextualBoard, PAINTING_POEM } from '../scene/codebook';
 import { CLUE_SOURCES, assembleClues, type ClueSource } from '../scene/clues';
@@ -1355,10 +1357,10 @@ async function useProp(id: string) {
                 await jh.extendDeadDrop(5);
                 uni.showToast({ title: '可取窗 +5 分钟', icon: 'none' });
                 sc?.flash('时间沙漏：可取窗延长 5 分钟');
+                await jh.removeProp(id);
             } catch (e: any) {
                 uni.showToast({ title: (e?.message || '仅可取窗可延长').slice(0, 30), icon: 'none' });
             }
-            await jh.removeProp(id);
             break;
         }
         case 'earplug': {
@@ -2674,6 +2676,7 @@ $green: #1f6f5c;
     box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
     display: flex;
     flex-direction: column;
+    gap: 10px;
 }
 .sheet-card.flash {
     animation: cardFlash 0.5s ease-out;

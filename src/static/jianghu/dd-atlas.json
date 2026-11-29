@@ -1,0 +1,351 @@
+{
+  "frames": [
+    {
+      "filename": "tree/healthy",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 260,
+        "h": 260
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 260,
+        "h": 260
+      },
+      "sourceSize": {
+        "w": 260,
+        "h": 260
+      }
+    },
+    {
+      "filename": "tree/peeled",
+      "frame": {
+        "x": 270,
+        "y": 0,
+        "w": 260,
+        "h": 260
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 260,
+        "h": 260
+      },
+      "sourceSize": {
+        "w": 260,
+        "h": 260
+      }
+    },
+    {
+      "filename": "tree/felled",
+      "frame": {
+        "x": 540,
+        "y": 0,
+        "w": 340,
+        "h": 190
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 340,
+        "h": 190
+      },
+      "sourceSize": {
+        "w": 340,
+        "h": 190
+      }
+    },
+    {
+      "filename": "pavilion/ok",
+      "frame": {
+        "x": 0,
+        "y": 300,
+        "w": 150,
+        "h": 150
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 150,
+        "h": 150
+      },
+      "sourceSize": {
+        "w": 150,
+        "h": 150
+      }
+    },
+    {
+      "filename": "pavilion/ruined",
+      "frame": {
+        "x": 160,
+        "y": 300,
+        "w": 150,
+        "h": 150
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 150,
+        "h": 150
+      },
+      "sourceSize": {
+        "w": 150,
+        "h": 150
+      }
+    },
+    {
+      "filename": "prop/stone",
+      "frame": {
+        "x": 320,
+        "y": 300,
+        "w": 90,
+        "h": 80
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 90,
+        "h": 80
+      },
+      "sourceSize": {
+        "w": 90,
+        "h": 80
+      }
+    },
+    {
+      "filename": "prop/marker",
+      "frame": {
+        "x": 420,
+        "y": 300,
+        "w": 60,
+        "h": 90
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 60,
+        "h": 90
+      },
+      "sourceSize": {
+        "w": 60,
+        "h": 90
+      }
+    },
+    {
+      "filename": "player/idle",
+      "frame": {
+        "x": 320,
+        "y": 390,
+        "w": 50,
+        "h": 90
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 50,
+        "h": 90
+      },
+      "sourceSize": {
+        "w": 50,
+        "h": 90
+      }
+    },
+    {
+      "filename": "prop/grass",
+      "frame": {
+        "x": 410,
+        "y": 400,
+        "w": 80,
+        "h": 50
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 80,
+        "h": 50
+      },
+      "sourceSize": {
+        "w": 80,
+        "h": 50
+      }
+    },
+    {
+      "filename": "library/bookshelf",
+      "frame": {
+        "x": 0,
+        "y": 520,
+        "w": 260,
+        "h": 260
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 260,
+        "h": 260
+      },
+      "sourceSize": {
+        "w": 260,
+        "h": 260
+      }
+    },
+    {
+      "filename": "library/painting",
+      "frame": {
+        "x": 270,
+        "y": 520,
+        "w": 240,
+        "h": 260
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 240,
+        "h": 260
+      },
+      "sourceSize": {
+        "w": 240,
+        "h": 260
+      }
+    },
+    {
+      "filename": "library/student",
+      "frame": {
+        "x": 520,
+        "y": 520,
+        "w": 120,
+        "h": 220
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 120,
+        "h": 220
+      },
+      "sourceSize": {
+        "w": 120,
+        "h": 220
+      }
+    },
+    {
+      "filename": "library/librarian",
+      "frame": {
+        "x": 650,
+        "y": 520,
+        "w": 140,
+        "h": 220
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 140,
+        "h": 220
+      },
+      "sourceSize": {
+        "w": 140,
+        "h": 220
+      }
+    },
+    {
+      "filename": "library/table",
+      "frame": {
+        "x": 0,
+        "y": 800,
+        "w": 220,
+        "h": 160
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 220,
+        "h": 160
+      },
+      "sourceSize": {
+        "w": 220,
+        "h": 160
+      }
+    },
+    {
+      "filename": "library/story",
+      "frame": {
+        "x": 230,
+        "y": 800,
+        "w": 200,
+        "h": 180
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 180
+      },
+      "sourceSize": {
+        "w": 200,
+        "h": 180
+      }
+    },
+    {
+      "filename": "library/reading",
+      "frame": {
+        "x": 440,
+        "y": 800,
+        "w": 220,
+        "h": 160
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 220,
+        "h": 160
+      },
+      "sourceSize": {
+        "w": 220,
+        "h": 160
+      }
+    }
+  ],
+  "meta": {
+    "app": "pack-ai-atlas",
+    "version": "1.0",
+    "image": "dd-atlas.png",
+    "format": "RGBA8888",
+    "size": {
+      "w": 1024,
+      "h": 1024
+    },
+    "scale": "1"
+  }
+}

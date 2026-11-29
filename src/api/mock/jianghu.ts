@@ -61,13 +61,13 @@ function toPublic(d: DeadDropInternal | null): JianghuDeadDrop | null {
 /** 九级段位（与后端 JianghuRankConfig 保持一致，真实环境由 jianghuRankLadder 下发） */
 export const RANK_LADDER: RankTier[] = [
     { code: 'L1', name: '布衣闲人', rep: 0, realm: '行脚境', seal: '布', conditionText: '领取第一封密信', perksVirtual: ['江湖名号可见'], perksReal: ['—'] },
-    { code: 'L2', name: '见习传信者', rep: 60, realm: '行脚境', seal: '见', conditionText: '骑手入驻通过 + 信用分 ≥60 + 完成 3 单真实订单', perksVirtual: ['江湖名号自定义一次', '素墨头像框'], perksReal: ['—'] },
+    { code: 'L2', name: '见习拾光传信者', rep: 60, realm: '行脚境', seal: '见', conditionText: '拾光传信者入驻通过 + 信用分 ≥60 + 完成 3 单真实订单', perksVirtual: ['江湖名号自定义一次', '素墨头像框'], perksReal: ['—'] },
     { code: 'L3', name: '青羽信童', rep: 180, realm: '行脚境', seal: '青', conditionText: '密信累计 10 封 + 传闻采纳 5 条 + 信用分 ≥70', perksVirtual: ['可接普通信全量', '传闻不限分类', '青羽头像框'], perksReal: ['接单范围 +1 栋楼'] },
     { code: 'L4', name: '墨羽信使', rep: 420, realm: '信使境', seal: '墨', conditionText: '加急密函 5 封 + 绝密卷宗 1 封 + 入江湖满 7 天', perksVirtual: ['可接加急密函', '密语可选密文体'], perksReal: ['高峰期优先派单 ×1.2'] },
     { code: 'L5', name: '疾影信使', rep: 900, realm: '信使境', seal: '疾', conditionText: '带教 1 名新人至 L2 + 连续 2 周每周活跃 ≥3 天', perksVirtual: ['可发江湖召集令', '师徒系统开启'], perksReal: ['提现手续费 5 折'] },
     { code: 'L6', name: '飞鸿驿丞', rep: 1600, realm: '信使境', seal: '鸿', conditionText: '情报值 ≥300 + 完成 1 次江湖事件', perksVirtual: ['解锁情报阁', '可发布悬赏', '可看集市热门'], perksReal: ['提现免手续费', '免押金领装备'] },
     { code: 'L7', name: '包打听', rep: 2600, realm: '百晓境', seal: '听', conditionText: '情报值 ≥800 + 集市上架被采纳 10 条', perksVirtual: ['可看绝密条目', '可发起江湖事件', '包打听身份标识'], perksReal: ['优先派单 ×1.5', '可接跨校区订单'] },
-    { code: 'L8', name: '万事通', rep: 4000, realm: '百晓境', seal: '通', conditionText: '组队完成 1 次江湖大案 + 解锁剧情 ≥3 章', perksVirtual: ['可建传信者联盟', '自定义队徽', '剧情皮肤'], perksReal: ['专属客服通道', '提现 T+0'] },
+    { code: 'L8', name: '万事通', rep: 4000, realm: '百晓境', seal: '通', conditionText: '组队完成 1 次江湖大案 + 解锁剧情 ≥3 章', perksVirtual: ['可建拾光传信者联盟', '自定义队徽', '剧情皮肤'], perksReal: ['专属客服通道', '提现 T+0'] },
     { code: 'L9', name: '百晓生', rep: 6000, realm: '百晓境', seal: '晓', conditionText: '密信累计 200 封 + 3 名 L7 举荐 + 零严重违规 + 校区学期限量 20 人', perksVirtual: ['百晓生金印框', '首页推荐位', '内容共创资格'], perksReal: ['平台激励返点 +1%'] }
 ];
 
@@ -131,7 +131,7 @@ const state = {
     ] as JianghuIntel[],
 
     event: {
-        id: 'e1', name: '书院异动', desc: '六条线索散落各处，需四名以上传信者分头搜集。集齐后解锁完整故事，参与者均分声望池。',
+        id: 'e1', name: '书院异动', desc: '六条线索散落各处，需四名以上拾光传信者分头搜集。集齐后解锁完整故事，参与者均分声望池。',
         total: 6, collected: 4, perPersonLimit: 2, endAt: '2026-10-11T22:00:00+08:00', rewardPoolRep: 200
     } as JianghuEvent,
 
@@ -147,13 +147,13 @@ const state = {
     chapters: [
         {
             no: 1, id: 'ch1', title: '入江湖 · 第一封密信', unlockRank: 'L1', unlockRankName: '布衣闲人',
-            subtitle: '为什么外卖骑手要有一个「江湖」？',
+            subtitle: '为什么拾光传信者要有一个「江湖」？',
             paragraphs: [
                 '你接的第一单，也许是份还冒着热气的麻辣烫。但总有些东西，外卖盒装不下——一句想当面说出口的话，一张不便落字的纸条。',
                 '「拾光传信者」把跑腿包装成有温度的「传信江湖」：你送的每一封密信，背后都是一个真实同学的牵挂。设计目的很朴素——让履约不再只是跑腿，而是一段被人记得的相遇。',
                 '玩法：在「江湖密信」里接信 → 找到收信人 → 当面说出密语 → 双向暗号核销。声望随之累积，段位从布衣一路走向百晓生。'
             ],
-            takeaway: '设计目的：用「传信」叙事提升骑手履约幸福感与留存；声望只记荣誉，永不兑现金。',
+            takeaway: '设计目的：用「传信」叙事提升拾光传信者履约幸福感与留存；声望只记荣誉，永不兑现金。',
             foreshadow: '师傅在卷二等你：密语背后，是一个个有名字的人。'
         },
         {
@@ -183,18 +183,18 @@ const state = {
                 '飞鸿驿丞解锁「情报阁」：你跑腿时看见的——三食堂新窗口、图书馆空座、社团彩排时间——都能写成情报，挂上集市。',
                 '这就是虚实双轨的闭环：真实配送产生观察，观察沉淀为情报，情报反哺同学。声望之外，你攒的是「百晓」的名声。'
             ],
-            takeaway: '设计目的：情报是骑手一线视角的产品化，让配送数据有了人情味。',
+            takeaway: '设计目的：情报是拾光传信者一线视角的产品化，让配送数据有了人情味。',
             foreshadow: '等你成了「包打听」，江湖事件会请你出手拼图。'
         },
         {
             no: 5, id: 'ch5', title: '包打听 · 江湖事件', unlockRank: 'L7', unlockRankName: '包打听',
             subtitle: '多人拼图，集齐线索解锁大案',
             paragraphs: [
-                '「书院异动」正在发生：六条线索散落各处，需四名以上传信者分头搜集。你已见过的 c1~c4 就是其中四条，还差两条由「你」补齐。',
+                '「书院异动」正在发生：六条线索散落各处，需四名以上拾光传信者分头搜集。你已见过的 c1~c4 就是其中四条，还差两条由「你」补齐。',
                 '江湖事件把单机传信升级成协作叙事——这也是 P2 的重点方向。'
             ],
             takeaway: '玩法提示：事件线索需实地观察 + 来源留痕，拼图完成均分声望池。',
-            foreshadow: '更高处，传信者能结盟、共创内容——江湖由你写。'
+            foreshadow: '更高处，拾光传信者能结盟、共创内容——江湖由你写。'
         },
         {
             no: 6, id: 'ch6', title: '百晓生 · 内容共创', unlockRank: 'L9', unlockRankName: '百晓生',
@@ -362,7 +362,7 @@ function buildEventDetail(): JianghuEventDetail {
     const map = new Map<string, { count: number; nickname: string }>();
     for (const c of shownClues) {
         const k = c.customerId || c.nickname || 'anon';
-        if (!map.has(k)) map.set(k, { count: 0, nickname: c.nickname || '匿名传信者' });
+        if (!map.has(k)) map.set(k, { count: 0, nickname: c.nickname || '匿名拾光传信者' });
         map.get(k)!.count += 1;
     }
     const contributorIds = [...map.keys()];
@@ -398,7 +398,7 @@ export async function jianghuEventContent(): Promise<JianghuEventContent | null>
     await delay(120);
     return {
         title: '书院异动 · 新版',
-        desc: '六条线索散落各处，由四名以上传信者分头搜集。集齐后解锁完整故事，参与者均分声望池。',
+        desc: '六条线索散落各处，由四名以上拾光传信者分头搜集。集齐后解锁完整故事，参与者均分声望池。',
         bannerImage: 'https://via.placeholder.com/600x240.png?text=Jianghu+Event',
         rewardText: '集齐均分 200 声望＋限定「治」字印章',
         active: true,

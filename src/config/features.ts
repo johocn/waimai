@@ -23,3 +23,9 @@ export const FEATURE_SUBSCRIPTION = flag(import.meta.env.VITE_FEATURE_SUBSCRIPTI
  * 默认关闭：待后端实现这两个接口后开启（在 .env 设置 VITE_FEATURE_JIANGHU_SKILL_AUDIT=true）。
  */
 export const FEATURE_JIANGHU_SKILL_AUDIT = flag(import.meta.env.VITE_FEATURE_JIANGHU_SKILL_AUDIT);
+
+/**
+ * 江湖 UGC 自定义技能提交（shop-api jianghuCustomSkillSubmit，后端暂无实现）。
+ * 默认关闭：后端上线后在 .env 设置 VITE_FEATURE_JIANGHU_UGC=true 即可开放提交入口。
+ */
+export const FEATURE_JIANGHU_UGC = flag(import.meta.env.VITE_FEATURE_JIANGHU_UGC);

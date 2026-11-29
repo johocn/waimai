@@ -175,19 +175,19 @@ export async function jianghuDeadDropFail(reason: string, penalty?: number): Pro
 /** 时间沙漏：延长可取窗（分钟） */
 export async function jianghuDeadDropExtend(min: number): Promise<JianghuDeadDrop> {
     if (JIANGHU_MOCK) return mock.jianghuDeadDropExtend(min);
-    throw new Error('死信箱接口待接入');
+    throw new Error('死信箱延长功能即将开放，敬请期待');
 }
 
 /** 提交自定义技能（UGC）：进入 pending，待运营审核，approved 后才进藏匿/通道选择器 */
 export async function jianghuCustomSkillSubmit(input: CustomSkillInput): Promise<JianghuCustomSkill> {
     if (JIANGHU_MOCK) return mock.jianghuCustomSkillSubmit(input);
     // TODO(backend): 后端 campus-jianghu-plugin 提供 jianghuCustomSkillSubmit 后替换
-    throw new Error('自定义技能提交接口待接入');
+    throw new Error('自定义技能功能即将开放，敬请期待');
 }
 
 /** 保存持有道具（领取/使用后整体回写） */
 export async function jianghuSaveInventory(ids: string[]): Promise<string[]> {
     if (JIANGHU_MOCK) return mock.jianghuSaveInventory(ids);
     // TODO(backend): 后端 campus-jianghu-plugin 提供 jianghuSaveInventory 后替换
-    throw new Error('持有道具保存接口待接入');
+    throw new Error('持有道具保存功能即将开放，本次仅保存在本机');
 }

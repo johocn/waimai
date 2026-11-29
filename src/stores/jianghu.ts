@@ -73,10 +73,14 @@ export const useJianghuStore = defineStore('jianghu', () => {
     const demands = ref<JianghuDemand[]>([]);
     /** 自定义技能（玩家侧）：已入库 approved（多人共享）+ 本人提交（任意状态） */
     const customSkills = ref<JianghuCustomSkill[]>([]);
+    /** 自定义技能接口未上线（后端无 customSkill 端点时为 true，页面显示「暂无数据」） */
+    const customSkillsOffline = ref(false);
     /** 运营后台：自定义技能审核队列（含 pending 待审） */
     const adminSkills = ref<JianghuCustomSkill[]>([]);
     /** 持有道具（PROPS.id）：持久化事实源，页面镜像到 world.inventory 供场景门控/效果读取 */
     const inventory = ref<string[]>([]);
+    /** 道具接口未上线（后端无 inventory 端点时为 true，页面显示「暂无数据」） */
+    const inventoryOffline = ref(false);
     /** 死信箱（虚拟暗点投递）当前暗点 + 当前（快进后）时钟 */
     const deadDrop = ref<JianghuDeadDrop | null>(null);
     const ddNowIso = ref<string>(new Date().toISOString());
@@ -233,8 +237,10 @@ export const useJianghuStore = defineStore('jianghu', () => {
     async function loadCustomSkills() {
         try {
             customSkills.value = await jianghuCustomSkillList();
+            customSkillsOffline.value = false;
         } catch {
             customSkills.value = [];
+            customSkillsOffline.value = true;
         }
     }
     /** 提交自定义技能 → 进入 pending，待运营审核 */
@@ -261,13 +267,24 @@ export const useJianghuStore = defineStore('jianghu', () => {
     async function loadInventory() {
         try {
             inventory.value = await jianghuInventory();
+            inventoryOffline.value = false;
         } catch {
             inventory.value = [];
+            inventoryOffline.value = true;
         }
         return inventory.value;
     }
+    let saveWarned = false;
     async function saveInventory(ids?: string[]) {
-        inventory.value = await jianghuSaveInventory(ids ?? inventory.value);
+        try {
+            inventory.value = await jianghuSaveInventory(ids ?? inventory.value);
+        } catch (e) {
+            if (!saveWarned) {
+                saveWarned = true;
+                uni.showToast({ title: '持有道具保存功能即将开放，本次仅保存在本机', icon: 'none' });
+            }
+            console.warn('[jianghu] saveInventory failed', e);
+        }
         return inventory.value;
     }
     /** 领取道具：入包并持久化（重复返回 false） */
@@ -468,7 +485,7 @@ export const useJianghuStore = defineStore('jianghu', () => {
     }
 
     return {
-        profile, ladder, tasks, bounties, market, records, rankRows, event, eventDetail, eventContent, eventClues, currentTask, chapters, voices, demands, customSkills, adminSkills, inventory, deadDrop, ddNowIso, loading, location,
+        profile, ladder, tasks, bounties, market, records, rankRows, event, eventDetail, eventContent, eventClues, currentTask, chapters, voices, demands, customSkills, customSkillsOffline, adminSkills, inventory, inventoryOffline, deadDrop, ddNowIso, loading, location,
         currentTier, nextTier, prevTier, progressPct, gapRep, etaDays, frozen, frozenReason,
         ensureLocation, restoreCache, loadProfile, loadLadder, loadHall, loadBounties, loadMarket, loadEvent, loadEventDetail, loadEventClues, collectClue, loadRecords, loadRankRows, loadAll, loadStory, loadDeadDrop,
         loadCustomSkills, submitCustomSkill, loadAdminCustomSkills, auditCustomSkill, loadInventory, saveInventory, grantProp,

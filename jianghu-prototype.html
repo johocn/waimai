@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>拾光传信者 · 江湖体系高保真原型</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          zhu: '#B23A2E',   // 朱砂
+          jin: '#C8A24A',   // 描金
+          song: '#1F6F5C',  // 松绿
+          xuan: '#F6F1E7',  // 宣纸
+          ye: '#0E1116',    // 夜
+          mo: '#1F1B16',
+          hui: '#6B6257'
+        },
+        fontFamily: { hei: ['"Source Han Sans SC"', '"思源黑体"', 'system-ui', 'sans-serif'] }
+      }
+    }
+  }
+</script>
+<style>
+  :root{
+    --zhu:#B23A2E; --jin:#C8A24A; --song:#1F6F5C; --xuan:#F6F1E7; --ye:#0E1116;
+    --mo:#1F1B16; --hui:#6B6257; --ok:#52C41A; --warn:#FAAD14; --bad:#FF4D4F;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Source Han Sans SC","思源黑体",system-ui,sans-serif;background:var(--ye);color:var(--xuan);-webkit-font-smoothing:antialiased}
+  /* 宣纸纹理 + 暗夜底 */
+  .paper{background:
+      radial-gradient(120% 80% at 50% -10%, rgba(200,162,74,.10), transparent 60%),
+      linear-gradient(180deg,#12161c,#0b0e13);}
+  .scroll{background:linear-gradient(180deg,#fbf6ea,#f1e8d3);color:var(--mo);border:1px solid rgba(200,162,74,.5)}
+  .seal{background:var(--zhu);color:#fff;border-radius:8px;box-shadow:0 6px 18px rgba(178,58,46,.45)}
+  .gold-border{border:1px solid rgba(200,162,74,.55);box-shadow:0 0 0 1px rgba(200,162,74,.12),0 18px 40px rgba(0,0,0,.45)}
+  .glass{background:rgba(255,255,255,.06);backdrop-filter:blur(10px);border:1px solid rgba(200,162,74,.22)}
+  .glow{box-shadow:0 0 22px rgba(200,162,74,.35)}
+  @keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+  @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+  @keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  @keyframes ripple{to{transform:scale(2.4);opacity:0}}
+  .floaty{animation:floaty 5s ease-in-out infinite}
+  .pulse{animation:pulse 2.4s ease-in-out infinite}
+  .fade{animation:fade .5s ease both}
+  .zone{cursor:pointer;transition:transform .25s, box-shadow .25s}
+  .zone:hover{transform:translateY(-4px) scale(1.02)}
+  .zone:active{transform:scale(.98)}
+  .navbtn{transition:all .2s}
+  .navbtn.active{color:var(--jin)}
+  .navbtn.active .dot{background:var(--jin)}
+  .ripple{position:absolute;border-radius:9999px;background:rgba(200,162,74,.45);width:14px;height:14px;pointer-events:none;animation:ripple .6s ease-out forwards}
+  .tab.active{color:var(--jin);border-color:var(--jin)}
+  .chip{background:rgba(200,162,74,.12);border:1px solid rgba(200,162,74,.4);color:#f0e2bd}
+  .stepladder .lv{cursor:pointer;transition:.2s}
+  .stepladder .lv:hover{transform:translateX(6px)}
+  ::-webkit-scrollbar{width:8px;height:8px}
+  ::-webkit-scrollbar-thumb{background:rgba(200,162,74,.3);border-radius:8px}
+  .hide{display:none!important}
+  .iso{transform:rotateX(54deg) rotateZ(45deg);transform-style:preserve-3d}
+  .shelf{background:linear-gradient(180deg,#3a2a1c,#241810);border:2px solid rgba(200,162,74,.35);box-shadow:inset 0 0 12px rgba(0,0,0,.5)}
+  .book{background:linear-gradient(180deg,var(--zhu),#7d251c)}
+  .book2{background:linear-gradient(180deg,var(--song),#134534)}
+  .book3{background:linear-gradient(180deg,var(--jin),#9c7a2c)}
+  .lamp{background:radial-gradient(circle,rgba(200,162,74,.5),transparent 70%)}
+</style>
+</head>
+<body class="paper min-h-screen">
+<div class="max-w-[460px] mx-auto min-h-screen relative paper flex flex-col">
+
+  <!-- 顶栏 -->
+  <header class="sticky top-0 z-20 glass px-4 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <div class="seal w-9 h-9 grid place-items-center font-bold text-sm">拾</div>
+      <div>
+        <div class="text-jin font-bold tracking-widest text-[15px]">拾光传信者</div>
+        <div class="text-[10px] text-hui tracking-[0.3em]">JIANGHU · 江湖体系</div>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <div class="seal px-2 py-1 text-[11px] font-semibold">朱砂客 · Lv.4</div>
+      <div class="text-[11px] text-jin">声望 350</div>
+    </div>
+  </header>
+
+  <!-- 主体 -->
+  <main class="flex-1 overflow-y-auto px-4 pb-24 pt-4">
+
+    <!-- 屏1 大厅 -->
+    <section id="screen-hall" class="fade">
+      <div class="relative rounded-2xl gold-border overflow-hidden p-6 mb-5" style="background:linear-gradient(135deg,#1b2230,#0d1016)">
+        <div class="absolute -right-6 -top-6 w-32 h-32 rounded-full lamp pulse"></div>
+        <div class="text-[11px] tracking-[0.4em] text-jin/80">江湖体系 · 总览</div>
+        <h1 class="text-2xl font-bold mt-1 text-xuan">潜伏递信的<span class="text-jin">智取</span>之道</h1>
+        <p class="text-[12px] text-hui mt-2 leading-relaxed">最安全的地方最危险。让密页消失在环境里，而非动刀动枪。</p>
+      </div>
+
+      <div class="text-[12px] tracking-widest text-jin/80 mb-2">三方向玩法闭环</div>
+      <div class="grid gap-3">
+        <div class="zone glass rounded-2xl p-4 gold-border glow" onclick="goScreen('library')">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl grid place-items-center text-xl" style="background:rgba(178,58,46,.25);border:1px solid rgba(178,58,46,.5)">信</div>
+              <div>
+                <div class="font-bold text-[15px] text-xuan">密信传递 · 学校图书馆</div>
+                <div class="text-[11px] text-hui">已落地场景 · 可点演示</div>
+              </div>
+            </div>
+            <div class="text-jin text-sm">进入 ›</div>
+          </div>
+        </div>
+        <div class="glass rounded-2xl p-4 opacity-70">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl grid place-items-center text-xl bg-white/5">阁</div>
+              <div>
+                <div class="font-bold text-[15px] text-xuan/90">情报阁</div>
+                <div class="text-[11px] text-hui">规划中 · 线索拼合</div>
+              </div>
+            </div>
+            <div class="text-[11px] chip px-2 py-0.5 rounded">即将解锁</div>
+          </div>
+        </div>
+        <div class="glass rounded-2xl p-4 opacity-70">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl grid place-items-center text-xl bg-white/5">簿</div>
+              <div>
+                <div class="font-bold text-[15px] text-xuan/90">事件簿</div>
+                <div class="text-[11px] text-hui">规划中 · 分支抉择</div>
+              </div>
+            </div>
+            <div class="text-[11px] chip px-2 py-0.5 rounded">即将解锁</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 屏2 密信传递·图书馆 -->
+    <section id="screen-library" class="hide fade">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <div class="text-[11px] tracking-widest text-jin/80">密信传递</div>
+          <h2 class="text-xl font-bold text-xuan">学校图书馆 · 密页传递</h2>
+        </div>
+        <div class="text-[11px] text-hui">闭馆后 · 23:14</div>
+      </div>
+
+      <!-- 状态条 -->
+      <div class="glass rounded-xl p-3 mb-3">
+        <div class="flex justify-between text-[11px] mb-1"><span class="text-hui">暴露度</span><span id="expTxt" class="text-warn">32%</span></div>
+        <div class="h-2 rounded-full bg-black/40 overflow-hidden">
+          <div id="expBar" class="h-full rounded-full" style="width:32%;background:linear-gradient(90deg,#C8A24A,#FF4D4F)"></div>
+        </div>
+        <div class="flex justify-between text-[11px] mt-2"><span class="text-hui">可取时间窗</span><span id="winTxt" class="text-song font-semibold">04:59</span></div>
+      </div>
+
+      <!-- 等距图书馆缩略场景 -->
+      <div class="relative rounded-2xl gold-border overflow-hidden mb-3" style="height:300px;background:radial-gradient(120% 90% at 50% 0%,#1a2230,#0a0d12)">
+        <div class="absolute inset-0 grid place-items-center">
+          <div class="iso w-[260px] h-[200px] relative">
+            <!-- 书架区 -->
+            <div class="zone absolute -left-2 -top-2 w-24 h-16 shelf rounded-md flex flex-wrap gap-[2px] p-1" onclick="openOp('bookshelf')">
+              <div class="book w-2 h-12 rounded-sm"></div><div class="book2 w-2 h-12"></div><div class="book3 w-2 h-12"></div><div class="book w-2 h-12"></div><div class="book2 w-2 h-12"></div>
+              <div class="absolute -bottom-5 left-1 text-[10px] text-jin/80">书架区</div>
+            </div>
+            <!-- 阅览区 -->
+            <div class="zone absolute right-0 top-6 w-20 h-12 rounded-md flex items-end justify-center gap-1 p-1" style="background:linear-gradient(180deg,#2a2018,#16100a);border:2px solid rgba(200,162,74,.3)" onclick="openOp('reading')">
+              <div class="w-3 h-8 bg-jin/30 rounded-sm"></div><div class="w-3 h-8 bg-song/40 rounded-sm"></div>
+              <div class="absolute -bottom-5 left-1 text-[10px] text-jin/80">阅览区</div>
+            </div>
+            <!-- 故事角 -->
+            <div class="zone absolute left-2 bottom-2 w-16 h-12 rounded-md grid place-items-center" style="background:linear-gradient(180deg,#243018,#131d0e);border:2px solid rgba(31,111,92,.5)" onclick="openOp('story')">
+              <div class="text-lg">🍵</div>
+              <div class="absolute -bottom-5 left-1 text-[10px] text-jin/80">故事角</div>
+            </div>
+            <!-- 管理台 -->
+            <div class="zone absolute right-2 bottom-0 w-16 h-12 rounded-md grid place-items-center" style="background:linear-gradient(180deg,#2a1c1c,#170f0f);border:2px solid rgba(178,58,46,.5)" onclick="openOp('desk')">
+              <div class="text-lg">🗝️</div>
+              <div class="absolute -bottom-5 left-1 text-[10px] text-jin/80">管理台</div>
+            </div>
+            <!-- 巡逻员 -->
+            <div id="patrol" class="absolute w-5 h-5 rounded-full bg-zhu grid place-items-center text-[10px] pulse" style="left:40%;top:40%">巡</div>
+          </div>
+        </div>
+        <div class="absolute left-3 bottom-3 text-[10px] text-hui">点击区域 → 选择 藏 / 传 / 道具 / 技能</div>
+      </div>
+
+      <!-- 当前任务卡 -->
+      <div class="scroll rounded-xl p-3 text-[12px] leading-relaxed">
+        <div class="font-bold text-zhu mb-1">本单 · 关键情报《夜航船》</div>
+        将密页藏于 <b>背景画后</b>，以 <b>书签便签</b> 标记方位；上线凭环境暗号（书架号+画中线索+借书卡）分层核验取信。注意 <b>巡逻员</b> 此刻在管理台附近游荡。
+      </div>
+    </section>
+
+    <!-- 屏3 情报阁 -->
+    <section id="screen-archive" class="hide fade">
+      <div class="text-[11px] tracking-widest text-jin/80 mb-2">情报阁 · 叙事碎片</div>
+      <div class="grid grid-cols-2 gap-3" id="archiveGrid"></div>
+    </section>
+
+    <!-- 屏4 事件簿 -->
+    <section id="screen-events" class="hide fade">
+      <div class="text-[11px] tracking-widest text-jin/80 mb-2">事件簿 · 江湖纪年</div>
+      <div class="relative pl-4 border-l-2 border-jin/40 space-y-4" id="eventList"></div>
+    </section>
+
+    <!-- 屏5 段位晋升 -->
+    <section id="screen-rank" class="hide fade">
+      <div class="text-[11px] tracking-widest text-jin/80 mb-2">段位晋升 · 九级阶梯</div>
+      <div class="stepladder space-y-2" id="rankLadder"></div>
+    </section>
+
+  </main>
+
+  <!-- 底栏 -->
+  <nav class="fixed bottom-0 inset-x-0 max-w-[460px] mx-auto glass border-t border-jin/20 px-2 py-2 flex justify-around z-30">
+    <div class="navbtn active flex-1 flex flex-col items-center gap-0.5 cursor-pointer" onclick="goScreen('hall')"><span class="dot w-1.5 h-1.5 rounded-full bg-jin/40"></span><span class="text-[11px]">大厅</span></div>
+    <div class="navbtn flex-1 flex flex-col items-center gap-0.5 cursor-pointer" onclick="goScreen('library')"><span class="dot w-1.5 h-1.5 rounded-full bg-jin/40"></span><span class="text-[11px]">密信</span></div>
+    <div class="navbtn flex-1 flex flex-col items-center gap-0.5 cursor-pointer" onclick="goScreen('archive')"><span class="dot w-1.5 h-1.5 rounded-full bg-jin/40"></span><span class="text-[11px]">情报阁</span></div>
+    <div class="navbtn flex-1 flex flex-col items-center gap-0.5 cursor-pointer" onclick="goScreen('events')"><span class="dot w-1.5 h-1.5 rounded-full bg-jin/40"></span><span class="text-[11px]">事件簿</span></div>
+    <div class="navbtn flex-1 flex flex-col items-center gap-0.5 cursor-pointer" onclick="goScreen('rank')"><span class="dot w-1.5 h-1.5 rounded-full bg-jin/40"></span><span class="text-[11px]">段位</span></div>
+  </nav>
+
+  <!-- 操作弹层（图书馆） -->
+  <div id="opModal" class="hide fixed inset-0 z-40 bg-black/60 grid place-items-end max-w-[460px] mx-auto" onclick="if(event.target===this)closeOp()">
+    <div class="w-full glass rounded-t-3xl p-4 max-h-[80vh] overflow-y-auto" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between mb-3">
+        <div id="opTitle" class="font-bold text-jin text-[15px]">操作</div>
+        <button class="text-hui text-sm" onclick="closeOp()">收起 ✕</button>
+      </div>
+      <div class="flex gap-2 mb-3 flex-wrap" id="opTabs"></div>
+      <div id="opBody" class="space-y-2"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // ===== 切换屏 =====
+  const screens=['hall','library','archive','events','rank'];
+  const navNames={hall:'大厅',library:'密信',archive:'情报阁',events:'事件簿',rank:'段位'};
+  function goScreen(s){
+    screens.forEach(n=>{document.getElementById('screen-'+n).classList.toggle('hide',n!==s);});
+    document.querySelectorAll('.navbtn').forEach((b,i)=>{b.classList.toggle('active',screens[i]===s);});
+  }
+  // 涟漪
+  document.addEventListener('click',e=>{
+    if(e.target.closest('.zone, .navbtn, .chip')){
+      const r=document.createElement('span');r.className='ripple';
+      const b=e.target.getBoundingClientRect();
+      r.style.left=(e.clientX-b.left-7)+'px';r.style.top=(e.clientY-b.top-7)+'px';
+      e.target.appendChild(r);setTimeout(()=>r.remove(),600);
+    }
+  });
+
+  // ===== 可取时间窗倒计时 =====
+  let win=299;
+  setInterval(()=>{win--;if(win<0)win=0;const m=String(Math.floor(win/60)).padStart(2,'0'),s=String(win%60).padStart(2,'0');const t=document.getElementById('winTxt');if(t)t.textContent=m+':'+s;},1000);
+  // 暴露度演示：随巡逻靠近管理台而波动
+  setInterval(()=>{const b=document.getElementById('expBar');if(!b)return;let v=parseInt(b.style.width);v=Math.max(20,Math.min(85,v+(Math.random()*8-4)));b.style.width=v+'%';const t=document.getElementById('expTxt');if(t)t.textContent=v+'%';},1500);
+  // 巡逻员巡游
+  setInterval(()=>{const p=document.getElementById('patrol');if(!p)return;p.style.left=(20+Math.random()*60)+'%';p.style.top=(20+Math.random()*60)+'%';},1800);
+
+  // ===== 操作弹层数据 =====
+  const LIB={
+    bookshelf:{title:'书架区',tabs:['藏','传','道具','技能'],body:{
+      藏:['书架夹缝（随手塞，低隐蔽）','假书书脊中空（需 假书脊）','字典切口凹槽（高隐蔽·慢）','借阅卡夹层（需 借阅卡）','背景画后（需先取画）','闭架区（需 权限卡·极高隐蔽）'],
+      传:['错时死信（核心·异步）','书页传抄（异步）','借阅链（信随书流动）','目录终端留言（异步）','借阅码 / 二维码（异步）'],
+      道具:['借阅卡 · 开闭架区/核验信物','磁贴/胶带 · 桌底藏信','显影剂 · 破解隐形墨','假书脊 · 自制藏点','权限卡 · 进高阶区'],
+      技能:['藏匿手法：双层藏(书+画夹)','藏匿手法：流动藏(借阅链)','布局：挪书架造盲区','布局：设诱饵藏点','打断：撞翻对方藏物']}},
+    reading:{title:'阅览区',tabs:['藏','传','道具','技能'],body:{
+      藏:['阅览桌底磁贴（需 磁贴）','自习隔板背面','期刊架缝隙（低隐蔽·高风险）','花盆土里（高隐蔽·慢）'],
+      传:['当面交接（实时·高）','书架耳语（实时·近距）','纸飞机（实时·极高·半空可截）','窗光信号（实时·需同窗）'],
+      道具:['手机光/手电 · 暗角读字/发信号','干扰物 · 引开巡逻','窥镜/望远镜 · 远观不靠近','怀表 · 读巡逻节奏'],
+      技能:['打断：制造骚动打断交接','打断：屏蔽灯号','传统情报获取：耳语','传统情报获取：窗光信号']}},
+    story:{title:'故事角',tabs:['道具','技能'],body:{
+      道具:['人物故事会：在此领取/解锁道具','录音笔 · 录耳语情报回放','书签便签（双刃·也留痕迹）','解码镜/红蓝眼镜 · 看穿夹层'],
+      技能:['传统情报获取：布告栏便签接力','传统情报获取：书页传抄','陷害：留他人借阅卡造嫌疑']}},
+    desk:{title:'管理台',tabs:['藏','技能'],body:{
+      藏:['闭架区（需 权限卡·极高隐蔽）','还书箱投递口（流动·中）','窗台/通风口（需攀爬·高）'],
+      技能:['陷害：伪造取信痕迹嫁祸','布局：布假线索误导巡逻','高级客户自定义技能（文字提交→待审核）']}}
+  };
+  let curLib=null;
+  function openOp(zone){curLib=zone;const d=LIB[zone];document.getElementById('opTitle').textContent='【'+d.title+'】密信操作';
+    const tabs=document.getElementById('opTabs');tabs.innerHTML='';d.tabs.forEach((t,i)=>{
+      const b=document.createElement('div');b.className='tab px-3 py-1 rounded-full text-[12px] border '+(i===0?'active':'border-jin/30 text-hui');b.textContent=t;
+      b.onclick=()=>{document.querySelectorAll('#opTabs .tab').forEach(x=>x.classList.remove('active'));x=>0;b.classList.add('active');renderOpBody(zone,t);};
+      tabs.appendChild(b);
+    });
+    renderOpBody(zone,d.tabs[0]);
+    document.getElementById('opModal').classList.remove('hide');
+  }
+  function renderOpBody(zone,tab){
+    const items=LIB[zone].body[tab]||[];const body=document.getElementById('opBody');body.innerHTML='';
+    items.forEach(it=>{const c=document.createElement('div');c.className='scroll rounded-lg px-3 py-2 text-[12px]';c.textContent=it;body.appendChild(c);});
+    if(tab==='技能'){const note=document.createElement('div');note.className='text-[11px] text-zhu/80 mt-1';note.textContent='⚠ 显性手法易留证据、增加后续难度；纯环境创新隐藏得最高声望。';body.appendChild(note);}
+  }
+  function closeOp(){document.getElementById('opModal').classList.add('hide');}
+
+  // ===== 情报阁 碎片 =====
+  const ARCHIVE=[
+    {t:'《夜航船》残页',d:'一份被撕去半页的密信，墨迹未干便已易主。',tag:'关键情报'},
+    {t:'借阅卡 No.0731',d:'卡背刻着一行小字：东三架，倒数第二本。',tag:'线索'},
+    {t:'人物故事会·说书人',d:'他说，这图书馆的每本书都藏过秘密。',tag:'背景'},
+    {t:'墙画·雪夜渡口',d:'画中舟子指向西北——那里是闭架区的暗门。',tag:'环境暗号'},
+    {t:'前人便签',d:'「后来者慎用此缝，上周有人在此被巡。」',tag:'社交痕迹'},
+    {t:'松绿封皮日记',d:'记录了一名传信者如何用一本书完成三次递信。',tag:'叙事'}
+  ];
+  (function(){const g=document.getElementById('archiveGrid');ARCHIVE.forEach(a=>{
+    const c=document.createElement('div');c.className='scroll rounded-xl p-3 fade';
+    c.innerHTML='<div class="font-bold text-[13px] text-zhu">'+a.t+'</div><div class="text-[11px] text-mo/80 mt-1 leading-relaxed">'+a.d+'</div><div class="mt-2"><span class="chip px-2 py-0.5 rounded text-[10px]">'+a.tag+'</span></div>';
+    g.appendChild(c);});})();
+
+  // ===== 事件簿 时间线 =====
+  const EVENTS=[
+    {y:'纪年·春',t:'初入江湖',d:'完成首单错时死信，晋白衣信童。',s:'朱砂批：稳。'},
+    {y:'纪年·夏',t:'墨引之变',d:'以背景画后藏信完成关键情报，零证据。',s:'朱砂批：巧。'},
+    {y:'纪年·秋',t:'误用显性手法',d:'为抢时间动用干扰物，留痕致后续巡逻加密。',s:'朱砂批：险。'},
+    {y:'纪年·冬',t:'自定义技能入库',d:'提交「字典切口+显影墨」手法，审核通过。',s:'朱砂批：新。'}
+  ];
+  (function(){const l=document.getElementById('eventList');EVENTS.forEach(e=>{
+    const c=document.createElement('div');c.className='fade';
+    c.innerHTML='<div class="text-[10px] text-jin/80">'+e.y+'</div><div class="font-bold text-[13px] text-xuan">'+e.t+'</div><div class="text-[11px] text-hui mt-0.5">'+e.d+'</div><div class="text-[11px] text-zhu mt-1 italic">— '+e.s+'</div>';
+    l.appendChild(c);});})();
+
+  // ===== 段位阶梯 =====
+  const RANKS=[
+    [1,'白衣信童','完成 1 次递信',false],[2,'青衫走报','声望≥50',false],[3,'墨引','声望≥150 · 创新隐藏',false],
+    [4,'朱砂客','声望≥350 · 零截获',true],[5,'金戈使','声望≥700 · 触发事件',false],[6,'听雨郎','声望≥1200 · 新手法入库',false],
+    [7,'拾光者','声望≥2000 · 连续10单',false],[8,'无影传','声望≥3200 · 授徒',false],[9,'江湖信祖','声望≥5000 · 贡献评审',false]
+  ];
+  (function(){const r=document.getElementById('rankLadder');RANKS.forEach((x,i)=>{
+    const c=document.createElement('div');c.className='lv glass rounded-xl p-3 flex items-center gap-3'+(x[3]?'gold-border glow':'');
+    c.innerHTML='<div class="seal w-9 h-9 grid place-items-center font-bold">'+(x[3]?'★':'Lv'+x[0])+'</div><div class="flex-1"><div class="font-bold text-[14px] '+(x[3]?'text-jin':'text-xuan')+'">'+x[1]+' <span class="text-[10px] text-hui">Lv.'+x[0]+'</span></div><div class="text-[11px] text-hui">'+x[2]+'</div></div>'+(x[3]?'<div class="text-[10px] text-song">当前</div>':'');
+    r.appendChild(c);});})();
+</script>
+</body>
+</html>

@@ -503,10 +503,11 @@ import { fetchActiveAds, type ShopAd } from '../../api/queries/ads';
 import { fetchZones, fetchBuildings } from '../../api/mutations/campus';
 import { getMyCoupons } from '../../api/queries/coupon';
 import { getPublishedContent, type ContentItemPublic } from '../../api/queries/operations';
+import { normalizeAppPath } from '../../utils/route-link';
 import { readSearchHistory, pushSearchHistory, clearSearchHistory, buildHotWords, matchesProduct, similarKeywords, fallbackCategories, cleanKeyword } from '../../utils/search';
 import { filterStores, applyStoreFilters, sortStores, type StoreSort, type StoreFilterOptions } from '../../utils/store-filter';
-import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
 import { getCurrentPosition, distanceMeters } from '../../utils/geo';
+import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
 import { getStoreStatus, type StoreOpenState } from '../../utils/store-status';
 import { isWatched, watchStore, unwatchStore, openedWatched, type OpenedStore } from '../../utils/open-watch';
 import { currentMealSlot, recommendStores } from '../../utils/time-slot';
@@ -1102,14 +1103,12 @@ function isIconImage(icon?: string) {
 }
 
 function openCmsLink(link?: string) {
-    const raw = String(link || '').trim();
-    if (!raw) return;
-    if (/^https?:\/\//.test(raw)) {
-        uni.navigateTo({ url: '/pages/webview/index?url=' + encodeURIComponent(raw) });
+    const path = normalizeAppPath(link);
+    if (!path) return;
+    if (/^https?:\/\//i.test(path)) {
+        uni.navigateTo({ url: '/pages/webview/index?url=' + encodeURIComponent(path) });
         return;
     }
-    let path = raw.replace(/^#/, '');
-    if (!path.startsWith('/')) path = '/' + path;
     uni.navigateTo({ url: path, fail: () => uni.switchTab({ url: path }) });
 }
 
@@ -1155,6 +1154,7 @@ async function load() {
         void favorites.hydrateVariantMeta(stores.value);
     } finally { loading.value = false; }
 }
+
 /** 首页外卖排名按地理位置：定位成功后回填每店距离，默认按距离升序（定位失败保持原顺序） */
 async function attachStoreDistances() {
     try {
@@ -1168,7 +1168,6 @@ async function attachStoreDistances() {
         /* 定位失败不阻断首页 */
     }
 }
-
 
 function enterStore(s: any) {
     if (s.paused) return uni.showToast({ title: locale.t('home.shopPaused'), icon: 'none' });

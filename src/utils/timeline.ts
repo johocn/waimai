@@ -69,7 +69,7 @@ export function buildTimeline(
         if (degraded) {
             return [
                 { key: 'merchant_accept', label: '商家接单', done: true },
-                { key: 'pickup', label: '传信者到店取餐', done: p >= 2 },
+                { key: 'pickup', label: '拾光传信者到店取餐', done: p >= 2 },
                 { key: 'delivering', label: '配送中', done: p >= 3 || hs === 'delivered' },
                 { key: 'delivered', label: '已送达', done: p >= 3 || hs === 'delivered' },
             ];
@@ -90,7 +90,7 @@ export function buildTimeline(
                 label: externalFirstLeg ? '外部快递已送达交接点' : ownedFirstLeg ? '自营快递已送达交接点' : '商户已送达交接点',
                 done: handed,
             },
-            { key: 'handover', label: '传信者接力取货（拍照确认）', done: hs === 'grabbed' || p >= 2 || hs === 'delivered' },
+            { key: 'handover', label: '拾光传信者接力取货（拍照确认）', done: hs === 'grabbed' || p >= 2 || hs === 'delivered' },
             { key: 'upstairs', label: '第二程 · 配送上楼', done: p >= 2 || hs === 'delivered' },
             { key: 'delivered', label: '已送达', done: p >= 3 || hs === 'delivered' },
         ];
@@ -119,7 +119,7 @@ export function buildTimeline(
     // R3 默认（传信者）/ R4 / R5：单段
     return [
         { key: 'merchant_accept', label: '商家接单', done: true },
-        { key: 'pickup', label: '传信者取餐', done: p >= 2 },
+        { key: 'pickup', label: '拾光传信者取餐', done: p >= 2 },
         { key: 'delivering', label: '配送中', done: p >= 3 || hs === 'delivered' },
         { key: 'delivered', label: '已送达', done: p >= 3 || hs === 'delivered' },
     ];

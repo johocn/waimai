@@ -1194,9 +1194,9 @@
     "invoice": "Invoice",
     "cancelBtn": "Cancel Order",
     "reviewBtn": "Review",
-    "supportChatBtn": "Contact support",
     "orderReviewBtn": "Review this order",
     "orderReviewView": "View my review",
+    "supportChatBtn": "Contact support",
     "reorderBtn": "Order Again",
     "titleCompany": "Company",
     "titlePersonal": "Personal",
@@ -1273,6 +1273,8 @@
     "urged": "Courier has been reminded",
     "urgeFail": "Nudge failed, please try again",
     "matching": "Matching a courier for you",
+    "relaying": "Relaying: food reached the campus handover point, arranging the relay courier",
+    "etaRelay": "Relaying",
     "noLocation": "No location yet",
     "noLocationHint": "Live location appears once delivery starts",
     "terminalDelivered": "Order delivered",
@@ -1304,8 +1306,6 @@
     "rePayBlocked": "Your cart still has {n} unpaid items. Please handle the cart first.",
     "share": "Share Order",
     "shareTitle": "[Yourbao] My Order",
-    "relaying": "Relaying: food reached the campus handover point, arranging the relay courier",
-    "etaRelay": "Relaying",
     "shareItems": "Items: {s}",
     "sharePaid": "Total: ¥{y}",
     "shareSlot": "Delivery: {s}",
@@ -1390,7 +1390,6 @@
     "appealFail": "Appeal failed",
     "sendFail": "Send failed"
   },
-  "reviewCreate": {
   "orderReview": {
     "title": "Review this order",
     "editTitle": "Edit review",
@@ -1419,6 +1418,7 @@
     "tagRoute": "Knows the route",
     "tagComm": "Good communication"
   },
+  "reviewCreate": {
     "phDefault": "How was this meal?",
     "phFollowUp": "Share how it went after using/eating…",
     "anonymousLabel": "Anonymous",
@@ -3201,6 +3201,7 @@
     "cat_delivery": "Delivery",
     "cat_refund": "Refund",
     "cat_invoice": "Invoice",
+    "cat_handover": "Lost/mixed-up handover",
     "cat_other": "Other",
     "statusOpen": "Pending",
     "statusReplied": "Replied",
@@ -3243,4 +3244,3 @@
     "week6": "Sat"
   }
 }
-    "cat_handover": "Lost/mixed-up handover",

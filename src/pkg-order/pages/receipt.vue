@@ -170,7 +170,7 @@ function copyReceipt() {
 function goBack() {
   const pages = getCurrentPages();
   if (pages.length > 1) uni.navigateBack();
-  else uni.redirectTo({ url: '/pages/orders/index' });
+  else uni.switchTab({ url: '/pages/orders/index' });
 }
 </script>
 

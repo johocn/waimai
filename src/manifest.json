@@ -1,7 +1,7 @@
 {
     "name": "waimai",
     "appid": "__UNI__WAIMAI",
-    "description": "拾光达学生端",
+    "description": "邻达帮外卖「拾光达」，配送人员称「拾光传信者」",
     "versionName": "1.0.0",
     "versionCode": "100",
     "transformPx": false,

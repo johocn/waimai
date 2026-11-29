@@ -93,8 +93,8 @@ const auth = useAuthStore();
 const locale = useLocaleStore();
 const logged = computed(() => auth.isLoggedIn);
 
-/** 后端白名单：order / delivery / refund / invoice / other */
-const CATEGORIES = ['order', 'delivery', 'refund', 'invoice', 'other'];
+/** 后端白名单：order / delivery / refund / invoice / handover / other */
+const CATEGORIES = ['order', 'delivery', 'refund', 'invoice', 'handover', 'other'];
 const category = ref('order');
 const orderCode = ref('');
 const content = ref('');

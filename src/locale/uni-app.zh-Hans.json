@@ -14,11 +14,11 @@
         "nav.aftersaleCreate": "申请售后",
         "nav.aftersaleDetail": "售后详情",
         "nav.myReviews": "我的评价",
-        "nav.riderJoin": "传信者入驻",
+        "nav.riderJoin": "拾光传信者入驻",
         "nav.riderHall": "接单大厅",
         "nav.riderDelivering": "配送中",
         "nav.riderEarning": "我的收入",
-        "nav.riderWallet": "骑手钱包",
+        "nav.riderWallet": "拾光传信者钱包",
         "nav.riderWithdraw": "申请提现",
         "nav.errandCreate": "校内拾光达",
         "nav.errandList": "我的跑腿单",
@@ -36,7 +36,7 @@
         "nav.couponSaleOrders": "我的购券",
         "nav.dailyCoupon": "每日领券",
         "nav.myCoupons": "我的优惠券",
-        "nav.riderTracking": "骑手跟踪",
+        "nav.riderTracking": "拾光传信者跟踪",
         "nav.messages": "消息中心",
         "nav.cart": "购物车",
         "nav.favorites": "我的收藏",
@@ -83,7 +83,7 @@
         "nav.circlePublish": "发布晒单",
         "nav.deliveryTrack": "配送轨迹",
         "nav.supportTickets": "客服工单",
-        "nav.riderAppeal": "骑手申诉",
+        "nav.riderAppeal": "拾光传信者申诉",
         "nav.riderShifts": "我的班次"
     }
 }

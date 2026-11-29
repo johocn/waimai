@@ -32,7 +32,7 @@
 
             <!-- 破案奖励横幅 -->
             <view v-if="d.solved" class="solved-banner">
-                <text class="sb-t">本案告破 · 共 {{ d.contributors.length }} 位传信者协作</text>
+                <text class="sb-t">本案告破 · 共 {{ d.contributors.length }} 位拾光传信者协作</text>
                 <text class="sb-p" v-if="d.myRewardRep">你分得 {{ d.myRewardRep }} 声望，江湖名探身份＋1</text>
                 <text class="sb-p" v-else-if="!isContributor">你未参与本案线索，下次早些出手</text>
             </view>
@@ -48,7 +48,7 @@
             <view class="sec"><text class="sec-h">线索墙</text><text class="sec-m">{{ wallClues.length }} 条已上墙</text></view>
             <view v-for="c in wallClues" :key="c.id" class="clue" :class="{ mine: c.customerId === me }">
                 <view class="clue-h">
-                    <text class="clue-n">{{ c.nickname || '匿名传信者' }}</text>
+                    <text class="clue-n">{{ c.nickname || '匿名拾光传信者' }}</text>
                     <text class="clue-l">♥ {{ c.likes }}</text>
                 </view>
                 <text class="clue-c">{{ c.content }}</text>
@@ -87,7 +87,7 @@
                 <text class="mc-s">来源：{{ c.sourceNote }}</text>
             </view>
 
-            <text class="tip">多人拼图破案：线索由传信者协作搜集，集齐即均分奖励池，贡献计入「组队破大案」晋升条件</text>
+            <text class="tip">多人拼图破案：线索由拾光传信者协作搜集，集齐即均分奖励池，贡献计入「组队破大案」晋升条件</text>
         </template>
     </view>
 </template>

@@ -65,7 +65,7 @@
                     <view v-for="v in sheet.perksVirtual" :key="v" class="grp-li"><text class="dot gold">·</text>{{ v }}</view>
                 </view>
                 <view class="grp">
-                    <text class="grp-h">现实权益（骑手侧）</text>
+                    <text class="grp-h">现实权益（拾光传信者侧）</text>
                     <view v-for="v in sheet.perksReal" :key="v" class="grp-li"><text class="dot jade">·</text>{{ v }}</view>
                 </view>
                 <button class="btn ghost" @tap="sheet = null">知 道 了</button>

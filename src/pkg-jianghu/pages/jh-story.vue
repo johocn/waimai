@@ -3,8 +3,8 @@
         <!-- 序：交代设计目的与玩法，不强制切入剧情 -->
         <view class="preface">
             <text class="pre-cap">拾光传信者 · 江湖志</text>
-            <text class="pre-t">为什么骑手要有一个「江湖」？</text>
-            <text class="pre-p"><text class="b">设计目的：</text>把跑腿送外卖包装成有温度的「传信江湖」，提升骑手履约幸福感与留存；声望只记荣誉，永不兑现金。</text>
+            <text class="pre-t">为什么拾光传信者要有一个「江湖」？</text>
+            <text class="pre-p"><text class="b">设计目的：</text>把跑腿送外卖包装成有温度的「传信江湖」，提升拾光传信者履约幸福感与留存；声望只记荣誉，永不兑现金。</text>
             <text class="pre-p"><text class="b">一句话玩法：</text>接密信 → 找收信人 → 当面传密语 → 双向暗号核销（或绑定真实急单·送达即核销）→ 声望晋升段位。</text>
             <text class="pre-p pre-foot">你接的每封密信，背后都是一个真实同学的牵挂；你写下的每句心声，都会沉淀为江湖的下一卷。</text>
         </view>

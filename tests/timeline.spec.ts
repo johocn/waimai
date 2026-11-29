@@ -3,7 +3,7 @@ import { buildTimeline, isNoRiderFinal, isExceptionFinal } from '../src/utils/ti
 
 // 枚举校准（campus-delivery-plugin 实测）：
 // hallStatus 小写 open / grabbed / no_rider_final；deliveryStatus assigned / in_progress / delivered
-// 结构口径（83e1a4d / a6fae65）：R1/R2 恒两段（第一段到交接点 + 第二段传信者接力），R3 按 deliveryPlan 一段到底，
+// 结构口径（83e1a4d / a6fae65）：R1/R2 恒两段（第一段到交接点 + 第二段拾光传信者接力），R3 按 deliveryPlan 一段到底，
 // R4/R5 回退单段；deliveryPlan 降级为 campus_rider 时 R1/R2 只渲染一段。
 describe('buildTimeline', () => {
     it('R3 四节点：assigned（已抢未取餐）→ 仅商家接单完成', () => {
@@ -40,7 +40,7 @@ describe('buildTimeline', () => {
             '商家接单',
             '商户接单配送',
             '商户已送达交接点',
-            '传信者接力取货（拍照确认）',
+            '拾光传信者接力取货（拍照确认）',
             '第二程 · 配送上楼',
             '已送达',
         ]);
@@ -63,7 +63,7 @@ describe('buildTimeline', () => {
         const tl = buildTimeline('R1', 'grabbed', 'assigned', null, { deliveryPlan: 'campus_rider' });
         expect(tl).toHaveLength(4);
         expect(tl.map(n => n.done)).toEqual([true, false, false, false]);
-        expect(tl[1].label).toBe('传信者到店取餐');
+        expect(tl[1].label).toBe('拾光传信者到店取餐');
     });
     it('R2 待快递接单（thirdPartyState=pending）→ 两段六节点，首段未完成', () => {
         const tl = buildTimeline('R2', null, null, null, { thirdPartyState: 'pending' });
@@ -90,7 +90,7 @@ describe('buildTimeline', () => {
     it('未知路线（R5 跑腿）回退单段四节点', () => {
         const tl = buildTimeline('R5', 'grabbed', 'assigned');
         expect(tl).toHaveLength(4);
-        expect(tl[1].label).toBe('传信者取餐');
+        expect(tl[1].label).toBe('拾光传信者取餐');
     });
     it('空入参兜底（下单未支付）', () => {
         const tl = buildTimeline(null, null, null);

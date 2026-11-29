@@ -15,9 +15,9 @@ export function relayStatusLabel(relay: R2RelayLike | null | undefined): string 
     if (relay.state === 'Cancelled' || relay.hallStatus === 'no_rider_final') {
         return '接力单已退款，快递仍在代收点，可选择自取或再次发单';
     }
-    if (relay.deliveryStatus === 'delivered') return '传信者已送达';
-    if (relay.deliveryStatus) return '传信者配送中';
-    if (relay.hallStatus === 'grabbed') return '传信者已接单';
+    if (relay.deliveryStatus === 'delivered') return '拾光传信者已送达';
+    if (relay.deliveryStatus) return '拾光传信者配送中';
+    if (relay.hallStatus === 'grabbed') return '拾光传信者已接单';
     if (relay.hallStatus === 'open') return '平台调度中，正在加急派单';
     return '接力单准备中';
 }

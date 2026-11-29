@@ -33,7 +33,7 @@ export function checkAuth(url?: string): boolean {
     const authStore = useAuthStore();
     const currentPath = url || getCurrentPageRoute();
     const needsAuth = AUTH_REQUIRED_PATHS.some(p => currentPath.startsWith(p));
-    if (needsAuth && !authStore.token) {
+    if (needsAuth && !authStore.isLoggedIn) {
         uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(currentPath) });
         return false;
     }
@@ -61,7 +61,7 @@ export function setupRouteGuard() {
         const url = options?.url?.split('?')[0] || '';
         if (AUTH_REQUIRED_PATHS.some(p => url.startsWith(p))) {
             const authStore = useAuthStore();
-            if (!authStore.token) {
+            if (!authStore.isLoggedIn) {
                 // 用原始 navigateTo 跳登录，避免拦截器递归
                 originalNavigateTo.call(uni, { url: '/pages/login/index?redirect=' + encodeURIComponent(options.url) });
                 return;

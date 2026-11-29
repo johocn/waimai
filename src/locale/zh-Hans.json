@@ -683,6 +683,7 @@
     "douyinFail": "抖音登录失败: {msg}",
     "douyinNotConfigured": "抖音登录未配置",
     "loginFail": "登录失败",
+    "badCredentials": "账号或密码错误，请检查后重试",
     "ssoFail": "SSO 登录失败: {msg}"
   },
   "guestOrder": {

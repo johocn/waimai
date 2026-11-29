@@ -3,6 +3,7 @@ import { onLaunch, onHide } from '@dcloudio/uni-app';
 import { useTenantStore } from './stores/tenant';
 import { useAuthStore } from './stores/auth';
 import { openTenantGate } from './api/client';
+import { setupRouteGuard } from './composables/useAuthGuard';
 import { initTheme } from './utils/theme';
 import { flush, installTelemetry } from './utils/telemetry';
 
@@ -16,6 +17,7 @@ onLaunch(async () => {
     // #endif
     initTheme();   // 按持久化主题同步 html.dark-html 与 tabBar（任意直达页面都生效，不依赖首页挂载）
     useAuthStore().restoreSession();   // 恢复登录态（纯同步读 storage，须在页面 onShow 前）
+    setupRouteGuard();                 // 外卖购买链路需注册登录：拦截结算/订单/售后等页面
     const tenant = useTenantStore();
     try {
         await tenant.initTenant();

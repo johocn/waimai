@@ -166,7 +166,13 @@ onMounted(async () => {
 
 function navigateAfterLogin() {
     if (redirectUrl.value) {
-        uni.redirectTo({ url: redirectUrl.value });
+        // tabBar 页面只能用 switchTab，redirectTo 会失败
+        const path = redirectUrl.value.split('?')[0];
+        if (['/pages/home/index', '/pages/orders/index', '/pages/profile/index'].includes(path)) {
+            uni.switchTab({ url: path });
+        } else {
+            uni.redirectTo({ url: redirectUrl.value });
+        }
     } else {
         uni.switchTab({ url: '/pages/home/index' });
     }
@@ -199,17 +205,67 @@ async function loginWithPhone() {
     } catch (e: any) { ui.showToast(e.message); }
 }
 
+/** 用户名容错：去首尾空格 + 全角转半角（中文输入法常把 qi01 打成 ｑｉ０１） */
+function normalizeUsername(v: string): string {
+    try { return v.trim().normalize('NFKC'); } catch { return v.trim(); }
+}
+
+/** 候选账号：原值 / 小写 / 若填的是邮箱则取 @ 前的用户名（后台用户列表展示的是邮箱） */
+function usernameCandidates(raw: string): string[] {
+    const base = normalizeUsername(raw);
+    const list = [base, base.toLowerCase()];
+    if (base.includes('@')) {
+        const local = base.slice(0, base.indexOf('@'));
+        list.push(local, local.toLowerCase());
+    }
+    return [...new Set(list.filter(Boolean))];
+}
+
+/** 候选密码：原值 / 去空格 / 全角转半角（键盘输入偏差，逐级放宽） */
+function passwordCandidates(raw: string): string[] {
+    const list = [raw];
+    const trimmed = raw.trim();
+    if (trimmed !== raw) list.push(trimmed);
+    try {
+        const nfkc = trimmed.normalize('NFKC');
+        if (nfkc !== trimmed) list.push(nfkc);
+    } catch { /* 环境不支持 normalize 时忽略 */ }
+    return [...new Set(list.filter(Boolean))];
+}
+
+/** Vendure 凭据错误文案（英文）统一转中文提示 */
+function isCredentialError(msg?: string): boolean {
+    return /credential|invalid|password|username|密码|用户名|凭据/i.test(msg || '');
+}
+
 async function loginWithLocal() {
     if (!username.value || !password.value) return;
+    const users = usernameCandidates(username.value).slice(0, 3);
+    const passes = passwordCandidates(password.value).slice(0, 2);
     try {
-        const result = await login(username.value, password.value);
-        if (result.userId) {
-            authStore.setAuth(result.token, result.userId);
-            if (authStore.inviteCode) { tryUpdateReferredBy(authStore.inviteCode); }
-            ui.showToast(locale.t('login.loginOk'), 'success');
-            navigateAfterLogin();
+        let result: { token: string; userId: string; identifier: string } | null = null;
+        let lastError: any = null;
+        for (const u of users) {
+            for (const p of passes) {
+                try {
+                    const r = await login(u, p);
+                    if (r.userId) { result = r; break; }
+                } catch (e: any) {
+                    lastError = e;
+                    // 网络/服务端故障不重试，直接抛出
+                    if (!isCredentialError(e?.message)) throw e;
+                }
+            }
+            if (result) break;
         }
-    } catch (e: any) { ui.showToast(e.message); }
+        if (!result) throw lastError || new Error('login failed');
+        authStore.setAuth(result.token, result.userId);
+        if (authStore.inviteCode) { tryUpdateReferredBy(authStore.inviteCode); }
+        ui.showToast(locale.t('login.loginOk'), 'success');
+        navigateAfterLogin();
+    } catch (e: any) {
+        ui.showToast(isCredentialError(e?.message) ? locale.t('login.badCredentials') : (e?.message || locale.t('login.loginFail')));
+    }
 }
 
 async function loginWithWechat() {

@@ -474,6 +474,7 @@ import { upsellGapFen, upsellPick, upsellPct, type UpsellItem } from '../../util
 import { filterCampusRoutes } from '../../utils/errand';
 import { pickDefaultCampusAddress, isValidCampusTarget, parseInvoiceTitles, type InvoiceTitle } from '../../utils/profile-mapping';
 import { useAuthStore } from '../../stores/auth';
+import { checkAuth } from '../../composables/useAuthGuard';
 import { getCurrentPosition, distanceMeters } from '../../utils/geo';
 import { useLocaleStore } from '../../stores/locale';
 import { ADDRESS_LABELS, addressLabelKey } from '../../utils/addressLabel';
@@ -1795,6 +1796,11 @@ async function payCurrentOrder(method: string): Promise<{ code: string; status: 
 
 async function submitOrder() {
     if (submitting.value) return;
+    // 最后一道前端闸门：未登录不允许提交订单（后端 campusSetDeliveryTarget 同样拒绝游客）
+    if (!authStore.isLoggedIn) {
+        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pkg-order/pages/checkout') });
+        return;
+    }
     // 起送价硬拦截：未达标弹窗阻断（后端 min-order 硬校验同口径兜底）
     if (belowMinOrder.value) {
         uni.showModal({
@@ -1874,6 +1880,11 @@ function recordRecentItems() {
 
 // 页面参数：店铺 routesEnabled 透传（menu→checkout，决定校园配送 Tab 路线判定/切换）
 onLoad((q: any) => {
+    // 外卖业务必须注册用户购买：直达结算链接也要先登录（保留原始参数，登录后回到同一店铺结算）
+    const qs = Object.entries(q || {})
+        .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+        .join('&');
+    if (!checkAuth('/pkg-order/pages/checkout' + (qs ? '?' + qs : ''))) return;
     const routes = String(q?.routes || '').split(',').map(s => s.trim()).filter(Boolean);
     campusRoutes.value = routes;
     if (!routes.includes('R3') && routes.includes('R1')) routeChoice.value = 'R1';

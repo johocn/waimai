@@ -683,6 +683,7 @@
     "douyinFail": "Douyin login failed: {msg}",
     "douyinNotConfigured": "Douyin login not configured",
     "loginFail": "Login failed",
+    "badCredentials": "Incorrect username or password, please try again",
     "ssoFail": "SSO login failed: {msg}"
   },
   "guestOrder": {

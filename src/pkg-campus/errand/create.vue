@@ -102,7 +102,10 @@ async function submit() {
             if (c?.ridersOnline === 0) uni.showToast({ title: locale.t('errandCreate.capacityTight'), icon: 'none' });
         } catch (e) { /* 预检失败不阻断 */ }
         if (!variantId.value) throw new Error(locale.t('errandCreate.variantNotReady'));
-        await addItemToOrder(variantId.value, 1);
+        const addRes: any = await addItemToOrder(variantId.value, 1);
+        const added = addRes?.addItemToOrder;
+        if (added?.errorCode) throw new Error(added.message || locale.t('errandCreate.variantNotReady'));
+        if (!added?.id) throw new Error(locale.t('errandCreate.variantNotReady'));
         await setErrandInfo(payload);
         // 选运费：setErrandInfo 写 fulfillmentRoute=R5 后，campus-errand calculator 按 errandBaseFee 出价
         const eligibleRes: any = await getEligibleShippingMethods();

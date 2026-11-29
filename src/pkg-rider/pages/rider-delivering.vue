@@ -35,6 +35,14 @@
                 {{ $t('riderDelivering.handoverPoint') }}：{{ g.orders[0].customFields?.handoverPointName }}
             </text>
             <text class="gmeta warn" v-if="groupUrged(g)">{{ $t('riderDelivering.urgedGroup') }}</text>
+            <!-- 整组导航：按多单路线导航到当前站（先取后送），首次点按自动规划该组 -->
+            <button v-if="groupNavOrder(g)" class="act ghost small gnavbtn" :disabled="routeBusy" @tap="navGroupRoute(g)">
+                {{ groupNavLabel(g) }}
+            </button>
+            <!-- 多单路线：后端按先取后送排序，逐段导航 -->
+            <button class="act ghost small gnavbtn" :disabled="routeBusy" @tap="openRoute(g)">
+                {{ $t('riderDelivering.routePlanBtn') }}
+            </button>
 
             <!-- 子单行：点行展开单子单操作，点圆圈勾选（仅配送中） -->
             <view v-for="o in g.orders" :key="o.id" class="subwrap">
@@ -54,7 +62,8 @@
                 </view>
                 <!-- 单子单操作行 -->
                 <view class="rowops" v-if="expanded === String(o.id)">
-                    <button class="act ghost small" @tap="openNav(o)">{{ $t('riderDelivering.nav') }}</button>
+                    <!-- 已送达子单不再展示导航（后端仅允许 assigned/in_progress 导航） -->
+                    <button v-if="['assigned', 'in_progress'].includes(o.customFields?.deliveryStatus)" class="act ghost small" @tap="openNav(o)">{{ navLabel(o) }}</button>
                     <button class="act ghost small" @tap="contactCustomer(o)">{{ $t('riderDelivering.contactCustomer') }}</button>
                     <block v-if="o.customFields?.deliveryStatus === 'assigned'">
                         <button class="act ghost small" @tap="begin(o)">{{ $t('riderDelivering.startPick') }}</button>
@@ -85,6 +94,10 @@
         <view v-for="o in singles" :key="o.id" class="task-card">
             <text class="code">#{{ o.code }}<text v-if="isOwned(o)" class="owned-tag">{{ $t('riderDelivering.ownedTask') }}</text> · {{ ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '') ? $t('riderDelivering.relay') : $t('riderDelivering.direct') }}</text>
             <text class="addr">📍 {{ o.customFields?.campusZone || '' }} {{ buildingName(o) }}</text>
+            <text class="handover" v-if="relayOrder(o) && o.customFields?.handoverPointName">
+                {{ $t('riderDelivering.handoverPoint') }}：{{ o.customFields?.handoverPointName }}
+                <text v-if="o.customFields?.handoverSlot"> · {{ $t('riderDelivering.handoverSlotLabel').replace('{s}', o.customFields.handoverSlot) }}</text>
+            </text>
             <text class="slot" v-if="o.customFields?.deliverySlotText">{{ $t('riderDelivering.expectSlot').replace('{t}', o.customFields.deliverySlotText) }}</text>
             <text class="sla">{{ $t('riderDelivering.sla') }}</text>
             <text class="urged" v-if="o.customFields?.urged">{{ $t('riderDelivering.urged') }}</text>
@@ -94,10 +107,6 @@
                     <button class="act" :disabled="busy" @tap="begin(o)">{{ $t('riderDelivering.startSingle') }}</button>
                     <button v-if="needsCode(o)" class="act ghost" :disabled="busy" @tap="refreshHandoverCode(o)">{{ $t('riderDelivering.codeRefresh') }}</button>
                     <button class="act ghost" :disabled="busy" @tap="transfer(o, false)">{{ $t('riderDelivering.transferNoPick') }}</button>
-            <text class="handover" v-if="relayOrder(o) && o.customFields?.handoverPointName">
-                {{ $t('riderDelivering.handoverPoint') }}：{{ o.customFields?.handoverPointName }}
-                <text v-if="o.customFields?.handoverSlot"> · {{ $t('riderDelivering.handoverSlotLabel').replace('{s}', o.customFields.handoverSlot) }}</text>
-            </text>
                     <button class="act ghost" :disabled="busy" @tap="reject(o)">{{ $t('riderDelivering.reject') }}</button>
                 </block>
                 <block v-else-if="o.customFields?.deliveryStatus === 'in_progress'">
@@ -115,22 +124,13 @@
             </view>
 
             <view class="extra" v-if="['assigned', 'in_progress'].includes(o.customFields?.deliveryStatus)">
-                <button class="act ghost small" @tap="openNav(o)">{{ $t('riderDelivering.nav') }}</button>
+                <button class="act ghost small" @tap="openNav(o)">{{ navLabel(o) }}</button>
+                <button class="act ghost small" @tap="openFullNav(o)">{{ $t('riderDelivering.fullNav') }}</button>
                 <button class="act ghost small" @tap="contactCustomer(o)">{{ $t('riderDelivering.contactCustomer') }}</button>
                 <button class="act ghost small" @tap="openExcPanel(o)">{{ $t('riderDelivering.excReport') }}</button>
             </view>
         </view>
 
-        <!-- 取餐码校验（两段接力防丢餐）：开始取货前输入交接点给出的 4 位码 -->
-        <view class="task-card" v-if="codeDialog">
-            <text class="gname">{{ $t('riderDelivering.codeTitle') }} · #{{ codeDialog.order.code }}</text>
-            <text class="gmeta">{{ $t('riderDelivering.codeHint') }}</text>
-            <input
-                class="code-input" v-model="codeDialog.value" type="number" maxlength="4"
-                :placeholder="$t('riderDelivering.codePh')"
-            />
-            <view class="code-ops">
-                <button class="act" @tap="confirmCode">{{ $t('riderDelivering.codeConfirm') }}</button>
         <!-- 同交接点批量取货（P1-3）：≥2 单待取货时一次核销，逐单交接码校验 -->
         <view class="task-card" v-if="pickupGroups.length">
             <text class="gname">{{ $t('riderDelivering.batchPickTitle') }}</text>
@@ -160,20 +160,20 @@
             </view>
         </view>
 
+        <!-- 取餐码校验（两段接力防丢餐）：开始取货前输入交接点给出的 4 位码 -->
+        <view class="task-card" v-if="codeDialog">
+            <text class="gname">{{ $t('riderDelivering.codeTitle') }} · #{{ codeDialog.order.code }}</text>
+            <text class="gmeta">{{ $t('riderDelivering.codeHint') }}</text>
+            <input
+                class="code-input" v-model="codeDialog.value" type="number" maxlength="4"
+                :placeholder="$t('riderDelivering.codePh')"
+            />
+            <view class="code-ops">
+                <button class="act" @tap="confirmCode">{{ $t('riderDelivering.codeConfirm') }}</button>
                 <button class="act ghost" @tap="cancelCode">{{ $t('riderDelivering.codeCancel') }}</button>
             </view>
         </view>
 
-        <!-- 异常上报面板（目标单 excTarget：独立卡按钮或组内子单行进入） -->
-        <view class="task-card" v-if="excPanelOpen && excTarget">
-            <view class="exc-chips">
-                <view
-                    v-for="t in excTypes" :key="t.key"
-                    class="chip" :class="{ on: excType === t.key }"
-                    @tap="excType = t.key"
-                >{{ t.label }}</view>
-            </view>
-            <textarea class="exc-note" v-model="excNote" :placeholder="$t('riderDelivering.excNotePh')" />
         <!-- 货到付款实收金额（送达前必填）：金额按元输入，提交转分 -->
         <view class="task-card" v-if="cashDialog">
             <text class="gname">{{ $t('riderDelivering.cashTitle') }} · #{{ cashDialog.order.code }}</text>
@@ -188,6 +188,16 @@
             </view>
         </view>
 
+        <!-- 异常上报面板（目标单 excTarget：独立卡按钮或组内子单行进入） -->
+        <view class="task-card" v-if="excPanelOpen && excTarget">
+            <view class="exc-chips">
+                <view
+                    v-for="t in excTypes" :key="t.key"
+                    class="chip" :class="{ on: excType === t.key }"
+                    @tap="excType = t.key"
+                >{{ t.label }}</view>
+            </view>
+            <textarea class="exc-note" v-model="excNote" :placeholder="$t('riderDelivering.excNotePh')" />
             <view class="exc-photos">
                 <view class="shot" v-for="(p, i) in excPhotos" :key="i">
                     <image :src="p" mode="aspectFill" @tap="previewExcPhoto(i)" />
@@ -196,6 +206,70 @@
                 <view class="shot add" v-if="excPhotos.length < 3" @tap="addExcPhoto">{{ $t('riderDelivering.excAddPhoto') }}</view>
             </view>
             <button class="act" :disabled="excSubmitting" @tap="submitException">{{ $t('riderDelivering.excSubmit') }}</button>
+        </view>
+
+        <!-- 多单路线（先取后送）：停靠点顺序 + 逐段导航，操作后按状态自动重算 -->
+        <view class="task-card" v-if="routeOpen">
+            <view class="ghead">
+                <text class="gname">{{ $t('riderDelivering.routePlanTitle') }}</text>
+                <text class="gbadge" v-if="routePlan?.stops?.length">
+                    {{ $t('riderDelivering.routePlanSummary')
+                        .replace('{n}', String(routePlan.stops.length))
+                        .replace('{m}', String(routePlan.estMinutes)) }}
+                </text>
+            </view>
+            <text class="gmeta" v-if="routePlan?.skipped?.length">
+                {{ $t('riderDelivering.routePlanSkip')
+                    .replace('{n}', String(routePlan.skipped.length))
+                    .replace('{r}', routeSkippedText) }}
+            </text>
+            <text class="gmeta" v-if="!routePlan?.stops?.length">{{ $t('riderDelivering.routePlanEmpty') }}</text>
+            <view
+                v-for="s in routePlan?.stops || []" :key="s.seq"
+                class="route-stop" :class="{ current: s.seq - 1 === routeIdx }"
+                @tap="navRouteStop(s)"
+            >
+                <text class="route-seq">{{ s.seq }}</text>
+                <view class="route-info">
+                    <text class="route-name">{{ s.name }}</text>
+                    <view class="route-ops">
+                        <text
+                            v-for="(op, i) in s.ops" :key="i"
+                            class="route-op" :class="op.kind"
+                        >{{ op.kind === 'pickup' ? $t('riderDelivering.routePlanPickup') : $t('riderDelivering.routePlanDropoff') }} #{{ op.orderCode }}</text>
+                    </view>
+                    <text class="route-eta">{{ $t('riderDelivering.routePlanEta').replace('{t}', String(s.etaMin)) }}</text>
+                    <text class="route-late" v-if="s.lateMin > 0">{{ $t('riderDelivering.routePlanLate').replace('{m}', String(s.lateMin)) }}</text>
+                </view>
+                <text class="route-go">🧭</text>
+            </view>
+            <view class="code-ops" v-if="routePlan?.stops?.length">
+                <button class="act" :disabled="routeBusy" @tap="navRouteStop(currentRouteStop())">{{ $t('riderDelivering.routePlanNext') }}</button>
+                <button class="act ghost" :disabled="trackBusy" @tap="openTrack">{{ $t('riderDelivering.routeTrackBtn') }}</button>
+                <button class="act ghost" @tap="closeRoute">{{ $t('riderDelivering.routePlanClose') }}</button>
+            </view>
+        </view>
+
+        <!-- 全程路线：多站折线 + 按序编号站点；腾讯骑行按段拼接，失败回退直线连线 -->
+        <view class="track-mask" v-if="trackOpen">
+            <map
+                v-if="trackView && hasMapKey"
+                class="track-map"
+                :latitude="trackView.lat"
+                :longitude="trackView.lng"
+                :scale="trackView.scale"
+                :markers="trackMarkers"
+                :polyline="trackPolyline"
+                :show-location="true"
+            />
+            <view v-else class="track-empty">
+                {{ hasMapKey ? $t('riderDelivering.routeTrackEmpty') : $t('riderDelivering.routeTrackNoKey') }}
+            </view>
+            <view class="track-bar">
+                <text class="track-src">{{ trackSource === 'tencent' ? $t('riderDelivering.routeTrackRoad') : $t('riderDelivering.routeTrackStraight') }}</text>
+                <button v-if="routePlan?.stops?.length" class="act small" @tap="navRouteStop(currentRouteStop())">{{ $t('riderDelivering.routePlanNext') }}</button>
+                <button class="act ghost small" @tap="closeTrack">{{ $t('riderDelivering.routePlanClose') }}</button>
+            </view>
         </view>
     </view>
 </template>
@@ -207,11 +281,13 @@ import { fetchMyTasks, fetchBuildingMap } from '../../api/queries/hall';
 import { riderCustomerContact } from '../../api/queries/rider';
 import { startTask, batchStartTasks, deliverTask, reportException, transferTask, rejectAssignment, resendHandoverCode, ownedArrivedTask, fetchCodInfo } from '../../api/queries/task-actions';
 import { riderReportLocation } from '../../api/mutations/campus';
-import { fetchRiderNav } from '../../api/queries/support';
+import { fetchRiderNav, fetchRiderRoutePlan, fetchRiderRouteTrack } from '../../api/queries/support';
 import { uploadCustomerAsset } from '../../api/mutations/upload';
 import { useAuthStore } from '../../stores/auth';
 import { useLocaleStore } from '../../stores/locale';
 import { classifyLoadError } from '../../utils/load-error';
+import { groupPickupOrders, needsPickupPhoto as needsPickupPhotoOfCf } from '../../utils/relay';
+import { buildQqFullNavUrl, isRouteUsable, pickCurrentRouteStop, pickGroupNavOrder, pickGroupNavTarget, trackMapView } from '../rider-nav';
 import EmptyState from '../../components/EmptyState.vue';
 
 const auth = useAuthStore();
@@ -227,6 +303,13 @@ let timer: any = null;
 let locTimer: any = null;
 
 const status = (o: any) => o.customFields?.deliveryStatus ?? '';
+
+/** 自营单（骑手端自营任务）：owned_dispatched 阶段由本骑手取货并送达 */
+const isOwned = (o: any) => o.customFields?.hallStatus === 'owned_dispatched';
+/** 自营 R1/R2：送到校园交接点即完成本段（不直达学生，无需送达照片） */
+const needsHandoverPoint = (o: any) => isOwned(o) && ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '');
+/** 接力单（R1/R2）：第一段送达交接点，第二段从交接点取货 */
+const relayOrder = (o: any) => ['R1', 'R2'].includes(String(o.customFields?.fulfillmentRoute ?? ''));
 
 const ACTIVE = ['assigned', 'in_progress', 'exception'];
 
@@ -275,6 +358,9 @@ const EXC_TYPES = [
     { key: 'merchant_issue', labelKey: 'excMerchantIssue', statuses: ['assigned'] },
     { key: 'no_recipient', labelKey: 'excNoRecipient', statuses: ['in_progress'] },
     { key: 'food_spilled', labelKey: 'excFoodSpilled', statuses: ['in_progress'] },
+    // P1-6 交接争议：丢餐/错拿（取货前后都可能发现）
+    { key: 'handover_lost', labelKey: 'excHandoverLost', statuses: ['assigned', 'in_progress'] },
+    { key: 'handover_wrong', labelKey: 'excHandoverWrong', statuses: ['assigned', 'in_progress'] },
     { key: 'other', labelKey: 'excOther', statuses: ['assigned', 'in_progress'] },
 ];
 const excPanelOpen = ref(false);
@@ -286,13 +372,72 @@ const excSubmitting = ref(false);
 const excTypes = computed(() => EXC_TYPES
     .filter(t => t.statuses.includes(status(excTarget.value)))
     .map(t => ({ ...t, label: locale.t(`riderDelivering.${t.labelKey}`) })));
-import { groupPickupOrders, needsPickupPhoto as needsPickupPhotoOfCf } from '../../utils/relay';
+
+// 多单路线（先取后送）：后端返回停靠点顺序，前端只负责逐段导航与操作后重算
+const routeOpen = ref(false);
+const routeBusy = ref(false);
+const routePlan = ref<any>(null);
+const routeIdx = ref(0);
+const routeGid = ref('');
+/** 上次规划时的任务状态快照：状态变化才重算，8s 轮询无变化不重复请求 */
+let routeSig = '';
+
+function routeSignature() {
+    return activeOrders.value.map((o: any) => `${o.id}:${status(o)}`).sort().join(',');
+}
+
+const routeSkippedText = computed(() =>
+    (routePlan.value?.skipped ?? []).map((s: any) => `#${s.orderCode} ${s.reason}`).join('；'),
+);
+
+// 全程路线（多站折线）：腾讯骑行按段拼接，失败由后端回退停靠点直线连线
+let mapKeyReady = true;
+// #ifdef H5
+mapKeyReady = !!(window as any).__uniConfig?.qqMapKey;
+// #endif
+const hasMapKey = ref(mapKeyReady);
+const trackOpen = ref(false);
+const trackBusy = ref(false);
+const trackPoints = ref<Array<{ lat: number; lng: number }>>([]);
+const trackSource = ref('straight');
+
+const trackView = computed(() => trackMapView(trackPoints.value));
+const trackMarkers = computed(() => (routePlan.value?.stops ?? []).map((s: any) => ({
+    id: Number(s.seq) || 0,
+    latitude: Number(s.lat),
+    longitude: Number(s.lng),
+    iconPath: '/static/map/building.png',
+    width: 26,
+    height: 26,
+    label: {
+        content: `${s.seq}. ${s.name}`,
+        color: '#ffffff',
+        bgColor: '#1a1a1a',
+        fontSize: 11,
+        padding: 4,
+        borderRadius: 4,
+        anchorX: 0,
+        anchorY: -28,
+    },
+})));
+const trackPolyline = computed(() => (trackPoints.value.length >= 2 ? [{
+    id: 1,
+    points: trackPoints.value.map(p => ({ latitude: p.lat, longitude: p.lng })),
+    color: '#1DC981',
+    width: 6,
+    arrowLine: false,
+}] : []));
 
 // 取餐码输入（两段接力防丢餐）：仅第一段已交接（后端生成 handoverCode）的接力单需要
 const codeDialog = ref<{ order: any; value: string; resolve: (v: string | null) => void } | null>(null);
 
 function needsCode(o: any) {
     return !!o.customFields?.handoverCode;
+}
+
+/** P1-6 交接取证：滞留升级（≥2 档）或已报异常的争议单，取货必须拍照（后端同样强制） */
+function needsPickupPhoto(o: any) {
+    return needsPickupPhotoOfCf(o.customFields);
 }
 
 /** Promise 化输入框：确认返回 4 位码，取消返回 null */
@@ -304,13 +449,6 @@ function promptCode(o: any): Promise<string | null> {
 
 function cancelCode() {
     codeDialog.value?.resolve(null);
-/** 自营单（骑手端自营任务）：owned_dispatched 阶段由本骑手取货并送达 */
-const isOwned = (o: any) => o.customFields?.hallStatus === 'owned_dispatched';
-/** 自营 R1/R2：送到校园交接点即完成本段（不直达学生，无需送达照片） */
-const needsHandoverPoint = (o: any) => isOwned(o) && ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '');
-/** 接力单（R1/R2）：第一段送达交接点，第二段从交接点取货 */
-const relayOrder = (o: any) => ['R1', 'R2'].includes(String(o.customFields?.fulfillmentRoute ?? ''));
-
     codeDialog.value = null;
 }
 
@@ -324,6 +462,46 @@ function confirmCode() {
     }
     d.resolve(v);
     codeDialog.value = null;
+}
+
+// 货到付款实收金额（送达前必填）：与取餐码同样的 Promise 化输入框
+const cashDialog = ref<{ order: any; expected: number; value: string; resolve: (v: number | null) => void } | null>(null);
+
+/** 返回实收金额（分）；null = 用户取消 */
+function promptCash(o: any, expectedFen: number): Promise<number | null> {
+    return new Promise<number | null>(resolve => {
+        cashDialog.value = { order: o, expected: expectedFen, value: fmt(expectedFen), resolve };
+    });
+}
+
+function cancelCash() {
+    cashDialog.value?.resolve(null);
+    cashDialog.value = null;
+}
+
+function confirmCash() {
+    const d = cashDialog.value;
+    if (!d) return;
+    const yuan = Number(String(d.value ?? '').trim());
+    const fen = Math.round(yuan * 100);
+    if (!Number.isFinite(yuan) || !(fen > 0)) {
+        uni.showToast({ title: locale.t('riderDelivering.cashRequired'), icon: 'none' });
+        return;
+    }
+    d.resolve(fen);
+    cashDialog.value = null;
+}
+
+/** 送达前解析 COD 应收：undefined=无需收款，null=用户取消，数字=实收分（后端 deliver 仍会二次校验） */
+async function resolveCash(o: any): Promise<number | null | undefined> {
+    let info: { required: boolean; amount: number } | null = null;
+    try {
+        info = await fetchCodInfo(o.id, o.channelToken);
+    } catch {
+        return undefined;
+    }
+    if (!info?.required) return undefined;
+    return promptCash(o, Number(info.amount ?? 0));
 }
 
 onShow(async () => {
@@ -358,9 +536,6 @@ function reportLocation() {
         },
         fail: () => { /* 未授权/定位失败静默跳过，下轮再试 */ },
     });
-    // P1-6 交接争议：丢餐/错拿（取货前后都可能发现）
-    { key: 'handover_lost', labelKey: 'excHandoverLost', statuses: ['assigned', 'in_progress'] },
-    { key: 'handover_wrong', labelKey: 'excHandoverWrong', statuses: ['assigned', 'in_progress'] },
 }
 
 function fmt(fen: number) { return (fen / 100).toFixed(2); }
@@ -384,6 +559,8 @@ async function refresh() {
     } finally {
         loading.value = false;
     }
+    // 路线面板打开或存在静默规划结果时：任务状态有变化（取货/送达/转单）才重算，避免轮询重复规划
+    if ((routeOpen.value || routePlan.value) && routeSignature() !== routeSig) void loadRoute();
 }
 
 function buildingName(o: any) {
@@ -435,11 +612,6 @@ async function startGroup(g: any) {
     busy.value = true;
     try {
         for (const o of g.orders.filter((x: any) => status(x) === 'assigned')) {
-/** P1-6 交接取证：滞留升级（≥2 档）或已报异常的争议单，取货必须拍照（后端同样强制） */
-function needsPickupPhoto(o: any) {
-    return needsPickupPhotoOfCf(o.customFields);
-}
-
             let code: string | undefined;
             if (needsCode(o)) {
                 const v = await promptCode(o);
@@ -473,188 +645,6 @@ async function begin(o: any) {
         if (v == null) return;
         code = v;
     }
-// 货到付款实收金额（送达前必填）：与取餐码同样的 Promise 化输入框
-const cashDialog = ref<{ order: any; expected: number; value: string; resolve: (v: number | null) => void } | null>(null);
-
-/** 返回实收金额（分）；null = 用户取消 */
-function promptCash(o: any, expectedFen: number): Promise<number | null> {
-    return new Promise<number | null>(resolve => {
-        cashDialog.value = { order: o, expected: expectedFen, value: fmt(expectedFen), resolve };
-    });
-}
-
-function cancelCash() {
-    cashDialog.value?.resolve(null);
-    cashDialog.value = null;
-}
-
-function confirmCash() {
-    const d = cashDialog.value;
-    if (!d) return;
-    const yuan = Number(String(d.value ?? '').trim());
-    const fen = Math.round(yuan * 100);
-    if (!Number.isFinite(yuan) || !(fen > 0)) {
-        uni.showToast({ title: locale.t('riderDelivering.cashRequired'), icon: 'none' });
-        return;
-    }
-    d.resolve(fen);
-    cashDialog.value = null;
-}
-
-/** 送达前解析 COD 应收：undefined=无需收款，null=用户取消，数字=实收分（后端 deliver 仍会二次校验） */
-async function resolveCash(o: any): Promise<number | null | undefined> {
-    let info: { required: boolean; amount: number } | null = null;
-    try {
-        info = await fetchCodInfo(o.id, o.channelToken);
-    } catch {
-        return undefined;
-    }
-    if (!info?.required) return undefined;
-    return promptCash(o, Number(info.amount ?? 0));
-}
-
-    busy.value = true;
-    try {
-        await startTask(o.id, code, o.channelToken);
-        uni.showToast({ title: locale.t('riderDelivering.started'), icon: 'none' });
-    } catch (e: any) {
-        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.opFail'), icon: 'none' });
-    } finally {
-        busy.value = false;
-        await refresh();
-    }
-}
-
-/** A3：骑手主动刷新交接码（仅已派单未取餐的接力单）。新码 10 分钟内有效，旧码立即失效；
- *  后端同单 3 分钟限频，超频会返回可读提示。刷新后直接弹窗展示新码，便于立刻核对取餐。 */
-async function refreshHandoverCode(o: any) {
-    if (!needsCode(o)) return;
-    busy.value = true;
-    try {
-        const code = await resendHandoverCode(o.id, o.channelToken);
-        uni.showModal({
-            title: locale.t('riderDelivering.codeRefreshed'),
-            content: locale.t('riderDelivering.codeRefreshedTip').replace('{code}', code),
-            showCancel: false,
-        });
-    } catch (e: any) {
-        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.codeRefreshFail'), icon: 'none' });
-    } finally {
-        busy.value = false;
-        await refresh();
-    }
-}
-
-/** 勾选批量送达：一次拍照存证，逐单调 campusDeliverTask（同一照片，各单独立入账分成） */
-async function deliverGroup(g: any) {
-    const targets = g.orders.filter((o: any) => checked.value.has(String(o.id)) && status(o) === 'in_progress');
-    if (!targets.length) return;
-    try {
-        // COD 实收先逐单确认（取消则整组中止），再统一拍照存证
-        const cashMap = new Map<string, number>();
-        for (const o of targets) {
-            if (needsHandoverPoint(o)) continue;
-            const cash = await resolveCash(o);
-            if (cash === null) return;
-            if (cash != null) cashMap.set(String(o.id), cash);
-        }
-        const needPhoto = targets.some((o: any) => !needsHandoverPoint(o));
-        const photo = needPhoto ? await takePhoto() : '';   // 送达拍照必填（spec §6.2.2），批量共用一张
-        busy.value = true;
-        let ok = 0;
-        for (const o of targets) {
-            try {
-                if (needsHandoverPoint(o)) await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
-                else await deliverTask(o.id, [photo], undefined, o.channelToken, cashMap.get(String(o.id)));
-                checked.value.delete(String(o.id));
-                ok++;
-            } catch { /* 单单失败不阻断其余子单，refresh 后状态如实 */ }
-        }
-        checked.value = new Set(checked.value);
-        uni.showToast({ title: locale.t('riderDelivering.deliveredN').replace('{n}', String(ok)), icon: 'success' });
-    } catch (e: any) {
-        if (e?.message !== 'cancel') {
-            uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverFail'), icon: 'none' });
-        }
-    } finally {
-        busy.value = false;
-        await refresh();
-    }
-}
-
-async function deliverOne(o: any) {
-    try {
-        const photo = await takePhoto();
-        busy.value = true;
-        await deliverTask(o.id, [photo], undefined, o.channelToken, cash);
-        uni.showToast({ title: locale.t('riderDelivering.deliveredOne'), icon: 'success' });
-    } catch (e: any) {
-        if (e?.message !== 'cancel') {
-            uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverFail'), icon: 'none' });
-        }
-    } finally {
-        busy.value = false;
-        await refresh();
-    }
-}
-
-async function transfer(o: any, picked: boolean) {
-    try {
-        let photos: string[] = [];
-        if (picked) photos = [await takePhoto()]; // 已取货转单强制拍照交接（spec §6.2.4）
-        busy.value = true;
-        await transferTask(o.id, photos, undefined, o.channelToken);
-        uni.showToast({ title: locale.t('riderDelivering.toHall'), icon: 'none' });
-    } catch (e: any) {
-        if (e?.message !== 'cancel') {
-            uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.transferFail'), icon: 'none' });
-        }
-    } finally {
-        busy.value = false;
-        await refresh();
-    }
-}
-
-/** 拒单（仅未取货）：订单回大厅 + 扣信用分，需二次确认 */
-function reject(o: any) {
-    uni.showModal({
-        title: locale.t('riderDelivering.rejectTitle'),
-        content: locale.t('riderDelivering.rejectConfirm'),
-        success: async (res: any) => {
-            if (!res.confirm) return;
-            busy.value = true;
-            try {
-                await rejectAssignment(o.id, o.channelToken);
-                uni.showToast({ title: locale.t('riderDelivering.rejected'), icon: 'none' });
-            } catch (e: any) {
-                uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.rejectFail'), icon: 'none' });
-            } finally {
-                busy.value = false;
-                await refresh();
-            }
-        },
-    });
-}
-
-/** 配送导航：拉取本单取货点/收货楼栋坐标（gcj02），有多个目标时先选再调 uni.openLocation */
-async function openNav(o: any) {
-    try {
-        const nav = await fetchRiderNav(o.id);
-        const targets: { label: string; lat: number; lng: number; name: string; address: string }[] = [];
-        if (nav?.storeLat != null && nav?.storeLng != null) {
-            targets.push({
-                label: locale.t('riderDelivering.navStore'),
-                lat: Number(nav.storeLat),
-                lng: Number(nav.storeLng),
-                name: nav.storeName || locale.t('riderDelivering.navStore'),
-                address: nav.storeAddress || '',
-            });
-        }
-        if (nav?.buildingLat != null && nav?.buildingLng != null) {
-            targets.push({
-                label: locale.t('riderDelivering.navBuilding'),
-                lat: Number(nav.buildingLat),
-                lng: Number(nav.buildingLng),
     let photos: string[] | undefined;
     if (needsPickupPhoto(o)) {
         try {
@@ -664,18 +654,18 @@ async function openNav(o: any) {
             return;
         }
     }
-                name: nav.buildingName || locale.t('riderDelivering.navBuilding'),
-                address: nav.buildingDetail || '',
-            });
-        }
-        if (!targets.length) {
-            uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
-            return;
-        }
-        const go = (t: any) => uni.openLocation({
-            latitude: t.lat,
-            longitude: t.lng,
-            name: t.name,
+    busy.value = true;
+    try {
+        await startTask(o.id, code, o.channelToken, photos);
+        uni.showToast({ title: locale.t('riderDelivering.started'), icon: 'none' });
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.opFail'), icon: 'none' });
+    } finally {
+        busy.value = false;
+        await refresh();
+    }
+}
+
 /* ===== 同交接点批量取货（P1-3）：按渠道+交接点分组，一次提交多单 ===== */
 const batchDialog = ref<{
     point: string;
@@ -737,19 +727,321 @@ async function confirmBatchPick() {
     }
 }
 
-            address: t.address,
+/** A3：骑手主动刷新交接码（仅已派单未取餐的接力单）。新码 10 分钟内有效，旧码立即失效；
+ *  后端同单 3 分钟限频，超频会返回可读提示。刷新后直接弹窗展示新码，便于立刻核对取餐。 */
+async function refreshHandoverCode(o: any) {
+    if (!needsCode(o)) return;
+    busy.value = true;
+    try {
+        const code = await resendHandoverCode(o.id, o.channelToken);
+        uni.showModal({
+            title: locale.t('riderDelivering.codeRefreshed'),
+            content: locale.t('riderDelivering.codeRefreshedTip').replace('{code}', code),
+            showCancel: false,
         });
-        if (targets.length === 1) { go(targets[0]); return; }
-        uni.showActionSheet({
-            itemList: targets.map(t => t.label),
-            success: (res: any) => {
-                const t = targets[res.tapIndex];
-                if (t) go(t);
-            },
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.codeRefreshFail'), icon: 'none' });
+    } finally {
+        busy.value = false;
+        await refresh();
+    }
+}
+
+/** 勾选批量送达：一次拍照存证，逐单调 campusDeliverTask（同一照片，各单独立入账分成）。
+ *  自营 R1/R2 子单走「送达交接点」，不拍照、不直达学生。 */
+async function deliverGroup(g: any) {
+    const targets = g.orders.filter((o: any) => checked.value.has(String(o.id)) && status(o) === 'in_progress');
+    if (!targets.length) return;
+    try {
+        // COD 实收先逐单确认（取消则整组中止），再统一拍照存证
+        const cashMap = new Map<string, number>();
+        for (const o of targets) {
+            if (needsHandoverPoint(o)) continue;
+            const cash = await resolveCash(o);
+            if (cash === null) return;
+            if (cash != null) cashMap.set(String(o.id), cash);
+        }
+        const needPhoto = targets.some((o: any) => !needsHandoverPoint(o));
+        const photo = needPhoto ? await takePhoto() : '';   // 送达拍照必填（spec §6.2.2），批量共用一张
+        busy.value = true;
+        let ok = 0;
+        for (const o of targets) {
+            try {
+                if (needsHandoverPoint(o)) await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
+                else await deliverTask(o.id, [photo], undefined, o.channelToken, cashMap.get(String(o.id)));
+                checked.value.delete(String(o.id));
+                ok++;
+            } catch { /* 单单失败不阻断其余子单，refresh 后状态如实 */ }
+        }
+        checked.value = new Set(checked.value);
+        uni.showToast({ title: locale.t('riderDelivering.deliveredN').replace('{n}', String(ok)), icon: 'success' });
+    } catch (e: any) {
+        if (e?.message !== 'cancel') {
+            uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverFail'), icon: 'none' });
+        }
+    } finally {
+        busy.value = false;
+        await refresh();
+    }
+}
+
+async function deliverOne(o: any) {
+    try {
+        const cash = await resolveCash(o);   // COD 单先确认实收金额（取消则中止）
+        if (cash === null) return;
+        const photo = await takePhoto();
+        busy.value = true;
+        await deliverTask(o.id, [photo], undefined, o.channelToken, cash);
+        uni.showToast({ title: locale.t('riderDelivering.deliveredOne'), icon: 'success' });
+    } catch (e: any) {
+        if (e?.message !== 'cancel') {
+            uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverFail'), icon: 'none' });
+        }
+    } finally {
+        busy.value = false;
+        await refresh();
+    }
+}
+
+/** 自营 R1/R2：送达校园交接点（订单入厅等待拾光传信者接力，无需送达照片） */
+async function ownedArrive(o: any) {
+    busy.value = true;
+    try {
+        await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
+        uni.showToast({ title: locale.t('riderDelivering.deliverHandoverDone'), icon: 'none' });
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverHandoverFail'), icon: 'none' });
+    } finally {
+        busy.value = false;
+        await refresh();
+    }
+}
+
+async function transfer(o: any, picked: boolean) {
+    try {
+        let photos: string[] = [];
+        if (picked) photos = [await takePhoto()]; // 已取货转单强制拍照交接（spec §6.2.4）
+        busy.value = true;
+        await transferTask(o.id, photos, undefined, o.channelToken);
+        uni.showToast({ title: locale.t('riderDelivering.toHall'), icon: 'none' });
+    } catch (e: any) {
+        if (e?.message !== 'cancel') {
+            uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.transferFail'), icon: 'none' });
+        }
+    } finally {
+        busy.value = false;
+        await refresh();
+    }
+}
+
+/** 拒单（仅未取货）：订单回大厅 + 扣信用分，需二次确认 */
+function reject(o: any) {
+    uni.showModal({
+        title: locale.t('riderDelivering.rejectTitle'),
+        content: locale.t('riderDelivering.rejectConfirm'),
+        success: async (res: any) => {
+            if (!res.confirm) return;
+            busy.value = true;
+            try {
+                await rejectAssignment(o.id, o.channelToken);
+                uni.showToast({ title: locale.t('riderDelivering.rejected'), icon: 'none' });
+            } catch (e: any) {
+                uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.rejectFail'), icon: 'none' });
+            } finally {
+                busy.value = false;
+                await refresh();
+            }
+        },
+    });
+}
+
+/** 导航按钮文案：未取货=去取货点，配送中=去送达点 */
+function navLabel(o: any) {
+    return locale.t(status(o) === 'in_progress' ? 'riderDelivering.navDropoff' : 'riderDelivering.navPickup');
+}
+
+/** 配送导航：按段位只给当前阶段目的地（第一段：店铺→交接点；第二段：交接点→收货楼栋；直达：店铺→楼栋） */
+async function openNav(o: any) {
+    try {
+        const nav = await fetchRiderNav(o.id);
+        const route = String(nav?.fulfillmentRoute ?? o?.customFields?.fulfillmentRoute ?? '');
+        const relay = route === 'R1' || route === 'R2';
+        // 段位以后端显式 leg 为准（旧后端无 leg 时退回 isSecondLeg）
+        const secondLeg = nav?.leg != null ? Number(nav.leg) === 2 : !!nav?.isSecondLeg;
+        const num = (v: any) => (v == null || v === '' ? NaN : Number(v));
+        const point = (lat: any, lng: any, name: string, address: string) => {
+            const la = num(lat), ln = num(lng);
+            return Number.isFinite(la) && Number.isFinite(ln) ? { lat: la, lng: ln, name, address } : null;
+        };
+        const store = point(nav?.storeLat, nav?.storeLng, nav?.storeName || locale.t('riderDelivering.navStore'), nav?.storeAddress || '');
+        const building = point(nav?.buildingLat, nav?.buildingLng, nav?.buildingName || locale.t('riderDelivering.navBuilding'), nav?.buildingDetail || '');
+        const handover = point(
+            nav?.handoverPointLat, nav?.handoverPointLng,
+            nav?.handoverPointName || locale.t('riderDelivering.navHandover'),
+            nav?.handoverPointAddress || '',
+        );
+        // 接力单两段都依赖交接点：缺坐标时明确报错，避免把骑手导到错误地址
+        if (relay && !handover) {
+            uni.showToast({ title: locale.t('riderDelivering.navHandoverMissing'), icon: 'none' });
+            return;
+        }
+        const pickup = secondLeg ? handover : store;
+        const dropoff = relay && !secondLeg ? handover : building;
+        const target = status(o) === 'in_progress' ? dropoff : pickup;
+        if (!target) {
+            uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
+            return;
+        }
+        uni.openLocation({
+            latitude: target.lat,
+            longitude: target.lng,
+            name: target.name,
+            address: target.address,
         });
     } catch (e: any) {
         uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.navFail'), icon: 'none' });
     }
+}
+
+/** 组卡导航目标：优先未取货子单（先取后送），其次在途子单；无可用子单返回 null */
+function groupNavOrder(g: any) {
+    return pickGroupNavOrder(g?.orders);
+}
+
+/** 组卡导航文案：统一为「导航到当前站」，实际目标由多单路线决定 */
+function groupNavLabel(g: any) {
+    return groupNavOrder(g) ? locale.t('riderDelivering.routePlanNext') : '';
+}
+
+/** 组卡导航：按多单路线导航到当前站（首次点按静默规划该组，不打断任务列表）；
+ *  规划失败（缺点/接口异常）退化为单子单导航，保证按钮始终可用。 */
+async function navGroupRoute(g: any) {
+    if (routeBusy.value) return;
+    const gid = String(g?.gid ?? '');
+    if (!isRouteUsable(routePlan.value, routeGid.value, gid)) {
+        routeBusy.value = true;
+        if (routeGid.value !== gid) routePlan.value = null;
+        routeGid.value = gid;
+        routeIdx.value = 0;
+        try {
+            await loadRoute();
+        } finally {
+            routeBusy.value = false;
+        }
+    }
+    const target = pickGroupNavTarget(routePlan.value, routeGid.value, gid, routeIdx.value, g?.orders);
+    if (target?.kind === 'stop') navRouteStop(target.stop);
+    else if (target?.kind === 'order') await openNav(target.order);
+}
+
+/** 全程导航链接：把剩余取货点作为途经点，一次规划「取货 → 送达」（腾讯地图 URI） */
+function qqFullNavUrl(nav: any) {
+    const key = (window as any).__uniConfig?.qqMapKey as string | undefined;
+    return buildQqFullNavUrl(nav, key ?? '', {
+        store: locale.t('riderDelivering.navStore'),
+        handover: locale.t('riderDelivering.navHandover'),
+        building: locale.t('riderDelivering.navBuilding'),
+    });
+}
+
+/** 一键全程导航：未配置地图 Key 时提示并保留逐段导航 */
+async function openFullNav(o: any) {
+    try {
+        const nav = await fetchRiderNav(o.id);
+        const url = qqFullNavUrl(nav);
+        if (!url) {
+            uni.showToast({ title: locale.t('riderDelivering.fullNavUnavailable'), icon: 'none' });
+            return;
+        }
+        window.location.href = url;
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.navFail'), icon: 'none' });
+    }
+}
+
+/** 拉取多单路线（先取后送）；失败只提示不改动已展示内容 */
+async function loadRoute() {
+    try {
+        routePlan.value = await fetchRiderRoutePlan(routeGid.value ? { groupId: routeGid.value } : {});
+        if (routeIdx.value >= (routePlan.value?.stops?.length ?? 0)) routeIdx.value = 0;
+        routeSig = routeSignature();
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.routePlanFail'), icon: 'none' });
+    }
+}
+
+/** 打开组卡的多单路线面板：默认规划该路线组，面板内按站顺序导航 */
+async function openRoute(g: any) {
+    if (routeBusy.value) return;
+    routeBusy.value = true;
+    const gid = String(g?.gid ?? '');
+    // 切换路线组时清掉上一组结果，避免规划失败时展示错组的站点
+    if (routeGid.value !== gid) routePlan.value = null;
+    routeGid.value = gid;
+    routeIdx.value = 0;
+    routeOpen.value = true;
+    try {
+        await loadRoute();
+        if (!routePlan.value?.stops?.length) {
+            uni.showToast({ title: locale.t('riderDelivering.routePlanEmpty'), icon: 'none' });
+        }
+    } finally {
+        routeBusy.value = false;
+    }
+}
+
+function closeRoute() {
+    closeTrack();
+    routeOpen.value = false;
+    routePlan.value = null;
+    routeIdx.value = 0;
+    routeSig = '';
+}
+
+/** 打开全程路线：拉多站折线（腾讯骑行失败时后端已回退停靠点直线） */
+async function openTrack() {
+    if (trackBusy.value) return;
+    trackBusy.value = true;
+    try {
+        const track = await fetchRiderRouteTrack(routeGid.value ? { groupId: routeGid.value } : {});
+        trackPoints.value = (Array.isArray(track?.points) ? track.points : [])
+            .map((p: any) => ({ lat: Number(p?.lat), lng: Number(p?.lng) }))
+            .filter((p: any) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+        trackSource.value = String(track?.source ?? 'straight');
+        if (!trackPoints.value.length) {
+            uni.showToast({ title: locale.t('riderDelivering.routeTrackEmpty'), icon: 'none' });
+            return;
+        }
+        trackOpen.value = true;
+    } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.routeTrackFail'), icon: 'none' });
+    } finally {
+        trackBusy.value = false;
+    }
+}
+
+function closeTrack() {
+    trackOpen.value = false;
+    trackPoints.value = [];
+    trackSource.value = 'straight';
+}
+
+/** 当前应导航的站：操作后站点减少时自动回退到最后一站，避免索引越界 */
+function currentRouteStop() {
+    return pickCurrentRouteStop(routePlan.value?.stops, routeIdx.value);
+}
+
+/** 导航到指定停靠点（gcj02，与 campusRiderNav 同源坐标） */
+function navRouteStop(stop: any) {
+    if (!stop) return;
+    const i = Number(stop.seq) - 1;
+    if (i >= 0) routeIdx.value = i;
+    uni.openLocation({
+        latitude: Number(stop.lat),
+        longitude: Number(stop.lng),
+        name: String(stop.name ?? ''),
+        address: String(stop.address ?? ''),
+    });
 }
 
 /** P2-6 联系顾客（号码保护）：走 campusRiderCustomerContact，展示 display/callable，
@@ -787,8 +1079,6 @@ async function contactCustomer(o: any) {
     }
 }
 
-        const cash = await resolveCash(o);   // COD 单先确认实收金额（取消则中止）
-        if (cash === null) return;
 function openExcPanel(o: any) {
     excTarget.value = o;
     excPanelOpen.value = true;
@@ -803,20 +1093,6 @@ function previewExcPhoto(i: number) {
 async function addExcPhoto() {
     try {
         const photo = await takePhoto();
-/** 自营 R1/R2：送达校园交接点（订单入厅等待拾光传信者接力，无需送达照片） */
-async function ownedArrive(o: any) {
-    busy.value = true;
-    try {
-        await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
-        uni.showToast({ title: locale.t('riderDelivering.deliverHandoverDone'), icon: 'none' });
-    } catch (e: any) {
-        uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverHandoverFail'), icon: 'none' });
-    } finally {
-        busy.value = false;
-        await refresh();
-    }
-}
-
         if (excPhotos.value.length < 3) excPhotos.value.push(photo);
     } catch (e: any) {
         if (e?.message !== 'cancel') {
@@ -883,14 +1159,16 @@ async function submitException() {
 .sub-info { flex: 1; min-width: 0; }
 .sub-top { display: flex; justify-content: space-between; align-items: center; gap: 12rpx; }
 .code { font-size: 26rpx; color: $text-muted; }
+.owned-tag { margin-left: 8rpx; font-size: 20rpx; color: #7c3aed; background: rgba(124, 58, 237, .12); padding: 2rpx 12rpx; border-radius: 999rpx; }
 .amt { font-size: 26rpx; font-weight: 600; color: #0a8f4d; }
 .sub-st { display: block; font-size: 24rpx; color: $text-muted; margin-top: 4rpx; }
 
 /* 单子单操作行 */
 .rowops { display: flex; flex-wrap: wrap; gap: 12rpx; padding: 12rpx 0 0 20rpx; }
 
-.code, .addr, .slot, .sla, .urged { display: block; }
+.code, .addr, .slot, .sla, .urged, .handover { display: block; }
 .addr { font-size: 30rpx; font-weight: 600; color: $text; margin-top: 8rpx; }
+.handover { font-size: 24rpx; color: $brand-color; margin-top: 6rpx; }
 .slot { font-size: 24rpx; color: $text-muted; margin-top: 8rpx; }
 .sla { font-size: 24rpx; color: $text-muted; margin-top: 4rpx; }
 .urged { font-size: 24rpx; color: #e02020; margin-top: 8rpx; }
@@ -899,9 +1177,23 @@ async function submitException() {
 .act { background: $brand-color; color: #fff; border-radius: 999rpx; font-size: 30rpx; }
 .act.ghost { background: transparent; border: 2rpx solid $text-muted; color: $text-muted; }
 .act.small { font-size: 24rpx; padding: 0 24rpx; line-height: 56rpx; min-height: 56rpx; }
+.gnavbtn { align-self: flex-start; margin: 8rpx 0 4rpx; width: auto; }
+
+/* 多单路线（先取后送）停靠点列表 */
+.route-stop { display: flex; align-items: center; gap: 20rpx; padding: 20rpx; border-radius: $radius-card; background: rgba(0, 0, 0, .03); margin-bottom: 12rpx; }
+.route-stop.current { border: 2rpx solid $brand-color; background: rgba(29, 201, 129, .06); }
+.route-seq { flex: none; width: 48rpx; height: 48rpx; line-height: 48rpx; text-align: center; border-radius: 999rpx; background: $brand-color; color: #fff; font-size: 24rpx; font-weight: 600; }
+.route-info { flex: 1; min-width: 0; }
+.route-name { display: block; font-size: 28rpx; font-weight: 600; color: $text; }
+.route-ops { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 6rpx; }
+.route-op { font-size: 22rpx; padding: 2rpx 12rpx; border-radius: 999rpx; color: #0a8f4d; background: rgba(29, 201, 129, .12); }
+.route-op.dropoff { color: #2563eb; background: rgba(37, 99, 235, .12); }
+.route-eta { display: block; font-size: 22rpx; color: $text-muted; margin-top: 6rpx; }
+.route-late { display: block; font-size: 22rpx; color: #dc2626; margin-top: 4rpx; }
+.route-go { flex: none; font-size: 30rpx; }
 .act[disabled] { opacity: .5; }
-.extra { margin-top: 16rpx; display: flex; gap: 12rpx; }
-.extra .act { flex: 1; }
+.extra { margin-top: 16rpx; display: flex; flex-wrap: wrap; gap: 12rpx; }
+.extra .act { flex: 1 1 45%; }
 
 /* 异常上报面板 */
 .exc-chips { display: flex; flex-wrap: wrap; gap: 12rpx; margin-bottom: 16rpx; }
@@ -916,19 +1208,10 @@ async function submitException() {
 
 /* 取餐码输入 */
 .code-input { width: 100%; box-sizing: border-box; background: rgba(0, 0, 0, .03); border-radius: $radius-card; padding: 20rpx; font-size: 40rpx; letter-spacing: 12rpx; text-align: center; margin: 16rpx 0; }
-.code-ops { display: flex; gap: 16rpx; }
-.code-ops .act { flex: 1; }
-
-/* 全部送达完成态 */
-.done-card { display: flex; flex-direction: column; gap: 8rpx; }
-.done-hd { font-size: 32rpx; font-weight: 600; color: #0a8f4d; }
-.done-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 16rpx 0; border-bottom: 1rpx solid rgba(0, 0, 0, .06); }
-.done-zone { font-size: 24rpx; color: $text-muted; }
-.done-amt { font-size: 28rpx; font-weight: 600; color: #0a8f4d; }
-</style>
-.owned-tag { margin-left: 8rpx; font-size: 20rpx; color: #7c3aed; background: rgba(124, 58, 237, .12); padding: 2rpx 12rpx; border-radius: 999rpx; }
 /* 实收金额：普通数字，不需要取餐码的宽字距；显式高度避免 uni-input 内层输入框被裁切 */
 .cash-input { font-size: 36rpx; letter-spacing: 0; height: 96rpx; line-height: 96rpx; padding: 0 24rpx; }
+.code-ops { display: flex; gap: 16rpx; }
+.code-ops .act { flex: 1; }
 /* 批量取货：交接点分组 + 逐单交接码输入 */
 .batch-group { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin: 12rpx 0; }
 .batch-group .act { width: auto; margin: 0; }
@@ -943,3 +1226,11 @@ async function submitException() {
 .track-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40rpx; text-align: center; font-size: 26rpx; color: #fff; }
 .track-bar { display: flex; align-items: center; gap: 16rpx; padding: 20rpx 24rpx; background: $surface; }
 .track-src { flex: 1; font-size: 24rpx; color: $text-muted; }
+
+/* 全部送达完成态 */
+.done-card { display: flex; flex-direction: column; gap: 8rpx; }
+.done-hd { font-size: 32rpx; font-weight: 600; color: #0a8f4d; }
+.done-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 16rpx 0; border-bottom: 1rpx solid rgba(0, 0, 0, .06); }
+.done-zone { font-size: 24rpx; color: $text-muted; }
+.done-amt { font-size: 28rpx; font-weight: 600; color: #0a8f4d; }
+</style>

@@ -63,6 +63,30 @@ const RIDER_NAV = gql`
         campusRiderNav(orderId: $orderId) {
             orderId orderCode storeName storeAddress storePhone storeLat storeLng
             buildingName buildingDetail buildingLat buildingLng campusZone note deliveryStatus
+            fulfillmentRoute isSecondLeg leg
+            handoverPointName handoverPointAddress handoverPointLat handoverPointLng
+        }
+    }
+`;
+
+const ROUTE_PLAN = gql`
+    query campusRiderRoutePlan($groupId: ID, $orderIds: [ID!]) {
+        campusRiderRoutePlan(groupId: $groupId, orderIds: $orderIds) {
+            totalDistanceM estMinutes source
+            stops {
+                seq name address lat lng etaMin lateMin
+                ops { orderId orderCode kind leg }
+            }
+            skipped { orderId orderCode reason }
+        }
+    }
+`;
+
+const ROUTE_TRACK = gql`
+    query campusRiderRouteTrack($groupId: ID, $orderIds: [ID!]) {
+        campusRiderRouteTrack(groupId: $groupId, orderIds: $orderIds) {
+            source
+            points { lat lng }
         }
     }
 `;
@@ -125,6 +149,24 @@ export function fetchRiderNav(orderId: string): Promise<any> {
     return getGraphQLClient()
         .request(RIDER_NAV, { orderId })
         .then((r: any) => r?.campusRiderNav ?? null);
+}
+
+/** 多单路径排序（先取后送）：不传参=当前骑手全部在途单 */
+export function fetchRiderRoutePlan(
+    opts: { groupId?: string; orderIds?: string[] } = {},
+): Promise<any> {
+    return getGraphQLClient()
+        .request(ROUTE_PLAN, { groupId: opts.groupId, orderIds: opts.orderIds })
+        .then((r: any) => r?.campusRiderRoutePlan ?? null);
+}
+
+/** 多单全程路线折线：与路线排序同源，供地图一次绘制多站路径 */
+export function fetchRiderRouteTrack(
+    opts: { groupId?: string; orderIds?: string[] } = {},
+): Promise<any> {
+    return getGraphQLClient()
+        .request(ROUTE_TRACK, { groupId: opts.groupId, orderIds: opts.orderIds })
+        .then((r: any) => r?.campusRiderRouteTrack ?? null);
 }
 
 export function rateRider(v: { orderId: string; rating: number; tags?: string[]; comment?: string }) {

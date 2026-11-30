@@ -69,6 +69,15 @@
       </view>
     </view>
 
+    <!-- 收货信息：校园单的楼栋只存 buildingId，需按楼栋表映射名称；详细门牌来自 deliveryDetail -->
+    <view class="section" v-if="campusRoute && campusRoute !== 'R4'">
+      <text class="section__title">{{ $t('orderDetail.addressTitle') }}</text>
+      <view class="kv">
+        <text class="k">{{ $t('orderDetail.addressLabel') }}</text>
+        <text class="v">{{ [order.customFields?.campusZone, campusBuildingName, order.customFields?.deliveryDetail].filter(Boolean).join(' ') || '—' }}</text>
+      </view>
+    </view>
+
     <!-- 通用配送进度（非校园路线订单）：下单 → 支付 → 配送 → 完成，按订单状态推导 -->
     <view class="section" v-if="!campusRoute && simpleTimeline.length">
       <text class="section__title">{{ $t('orderDetail.progressTitle') }}</text>
@@ -506,6 +515,16 @@ const withinAfterSaleWindow = computed(() => {
 const hasActiveAfterSale = computed(() => !!afterSale.value && afterSale.value.state !== 'Closed');
 // —— 校园履约（spec §5.4）：customFields 驱动时间线与骑手卡 ——
 const campusRoute = computed(() => order.value?.customFields?.fulfillmentRoute || '');
+// 楼栋名称：订单只存 buildingId，需按当前渠道楼栋表映射（失败静默，仅少显示楼栋名）
+const campusBuildingName = ref('');
+async function loadCampusBuildingName() {
+    const cf = order.value?.customFields;
+    if (!cf?.buildingId) { campusBuildingName.value = ''; return; }
+    try {
+        const list = await fetchBuildings();
+        campusBuildingName.value = String((list ?? []).find((b: any) => String(b.id) === String(cf.buildingId))?.name ?? '');
+    } catch (e) { /* 静默 */ }
+}
 const timeline = computed(() => buildTimeline(
     campusRoute.value,
     order.value?.customFields?.hallStatus ?? null,
@@ -777,6 +796,7 @@ onMounted(async () => {
     const pages = getCurrentPages(); const page = pages[pages.length - 1] as any;
     const code = page?.options?.code; if (!code) return;
     try { const res: any = await getOrderByCode(code); order.value = res.orderByCode; } catch (e) { console.error(e); }
+    void loadCampusBuildingName();
     void loadOrderReview();
     // 售后单查询（整单维度，client-side 按 orderId 过滤）；旧 returnTrackingNo 死查询已移除
     try {
@@ -815,6 +835,7 @@ async function reloadOrder() {
     const pages = getCurrentPages(); const page = pages[pages.length - 1] as any;
     const code = page?.options?.code; if (!code) return;
     try { const res: any = await getOrderByCode(code); order.value = res.orderByCode; } catch (e) {}
+    void loadCampusBuildingName();
 }
 
 // —— 改址（取货前可改，可跨分区；差额多退少补，后台台账结算）——

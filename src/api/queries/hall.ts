@@ -26,7 +26,8 @@ const CAMPUS_HALL_ALL = gql`
         campusHallAll {
             id code total shipping createdAt
             channelId channelName
-            customFields { hallStatus hallEnteredAt tip fulfillmentRoute campusZone buildingId deliverySlotText routeGroupId handoverPointName handoverPointAddress handoverSlot }
+            itemSummary itemCount
+            customFields { hallStatus hallEnteredAt tip fulfillmentRoute campusZone buildingId deliverySlotText routeGroupId handoverPointName handoverPointAddress handoverSlot storeName storeAddress storePhone deliveryDetail }
         }
     }
 `;
@@ -46,7 +47,8 @@ const MY_TASKS = gql`
     query campusMyTasks($status: String) {
         campusMyTasks(status: $status) {
             id code total shipping createdAt
-            customFields { deliveryStatus hallStatus fulfillmentRoute campusZone buildingId deliverySlotText tip riderEarning urged routeGroupId handoverCode handoverPointName handoverPointAddress handoverSlot relayStaleLevel exceptionReportedAt }
+            campusItemSummary campusItemCount
+            customFields { deliveryStatus hallStatus fulfillmentRoute campusZone buildingId deliverySlotText tip riderEarning urged routeGroupId handoverCode handoverPointName handoverPointAddress handoverSlot relayStaleLevel exceptionReportedAt storeName storeAddress storePhone deliveryDetail }
         }
     }
 `;
@@ -57,7 +59,8 @@ const CAMPUS_OWNED_POOL_ALL = gql`
         campusOwnedPoolAll {
             id code total shipping createdAt
             channelId channelName
-            customFields { hallStatus tip fulfillmentRoute campusZone buildingId deliverySlotText routeGroupId handoverPointName handoverPointAddress }
+            itemSummary itemCount
+            customFields { hallStatus tip fulfillmentRoute campusZone buildingId deliverySlotText routeGroupId handoverPointName handoverPointAddress storeName storeAddress storePhone deliveryDetail }
         }
     }
 `;

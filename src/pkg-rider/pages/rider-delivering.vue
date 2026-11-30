@@ -82,6 +82,7 @@
                             <text class="amt" v-if="o.customFields?.deliveryStatus === 'delivered'">¥{{ fmt(o.customFields?.riderEarning ?? 0) }}</text>
                         </view>
                         <text class="sub-st">{{ statusLabel(o) }}<text v-if="relayOrder(o) && o.customFields?.handoverSlot"> · {{ $t('riderDelivering.handoverSlotLabel').replace('{s}', o.customFields.handoverSlot) }}</text></text>
+                        <text class="sub-items" v-if="o.campusItemSummary">{{ itemsText(o) }}</text>
                     </view>
                 </view>
                 <!-- 单子单操作行 -->
@@ -117,7 +118,16 @@
         <!-- 独立任务卡（无组 / 组内剩余单）：保持原单任务交互 -->
         <view v-for="o in singles" :key="o.id" class="task-card">
             <text class="code">#{{ o.code }}<text v-if="isOwned(o)" class="owned-tag">{{ $t('riderDelivering.ownedTask') }}</text> · {{ ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '') ? $t('riderDelivering.relay') : $t('riderDelivering.direct') }}</text>
-            <text class="addr">📍 {{ o.customFields?.campusZone || '' }} {{ buildingName(o) }}</text>
+            <text class="addr">📍 {{ o.customFields?.campusZone || '' }} {{ buildingName(o) }}<text v-if="o.customFields?.deliveryDetail"> · {{ o.customFields.deliveryDetail }}</text></text>
+            <text class="items" v-if="o.campusItemSummary">{{ itemsText(o) }}</text>
+            <!-- 第一段/直送：取货店铺地址与电话，方便到店取货与联系商家 -->
+            <view v-if="!isSecondLeg(o) && (o.customFields?.storeName || o.customFields?.storeAddress || o.customFields?.storePhone)" class="store">
+                <text class="store-name">{{ $t('riderDelivering.pickupStore') }}：{{ o.customFields?.storeName || '—' }}</text>
+                <text class="store-addr" v-if="o.customFields?.storeAddress">📍 {{ o.customFields.storeAddress }}</text>
+                <text class="store-phone" v-if="o.customFields?.storePhone" @tap="callStorePhone(o)">
+                    📞 {{ $t('riderDelivering.callStore') }} {{ o.customFields.storePhone }}
+                </text>
+            </view>
             <text class="handover" v-if="relayOrder(o) && o.customFields?.handoverPointName">
                 {{ $t('riderDelivering.handoverPoint') }}：{{ o.customFields?.handoverPointName }}
                 <text v-if="o.customFields?.handoverSlot"> · {{ $t('riderDelivering.handoverSlotLabel').replace('{s}', o.customFields.handoverSlot) }}</text>
@@ -335,6 +345,23 @@ const isOwned = (o: any) => o.customFields?.hallStatus === 'owned_dispatched';
 const needsHandoverPoint = (o: any) => isOwned(o) && ['R1', 'R2'].includes(o.customFields?.fulfillmentRoute ?? '');
 /** 接力单（R1/R2）：第一段送达交接点，第二段从交接点取货 */
 const relayOrder = (o: any) => ['R1', 'R2'].includes(String(o.customFields?.fulfillmentRoute ?? ''));
+/** 第二段（接力单已被抢/已交接）：取货点是校园交接点，不展示商家取货信息 */
+const isSecondLeg = (o: any) => relayOrder(o) && ['grabbed', 'delivered'].includes(String(o.customFields?.hallStatus ?? ''));
+
+/** 商品摘要 + 件数：取货/送达前核对商品 */
+function itemsText(o: any) {
+    const summary = String(o?.campusItemSummary ?? '');
+    const count = Number(o?.campusItemCount ?? 0);
+    if (!summary) return '';
+    return count > 0 ? `${summary} · ${locale.t('riderDelivering.itemCount').replace('{n}', String(count))}` : summary;
+}
+
+/** 拨打取货店铺电话（商家公开电话，非顾客隐私号） */
+function callStorePhone(o: any) {
+    const phone = String(o?.customFields?.storePhone ?? '');
+    if (!phone) return;
+    uni.makePhoneCall({ phoneNumber: phone, fail: () => {} });
+}
 
 const ACTIVE = ['assigned', 'in_progress', 'exception'];
 
@@ -1306,12 +1333,22 @@ async function submitException() {
 .owned-tag { margin-left: 8rpx; font-size: 20rpx; color: #7c3aed; background: rgba(124, 58, 237, .12); padding: 2rpx 12rpx; border-radius: 999rpx; }
 .amt { font-size: 26rpx; font-weight: 600; color: #0a8f4d; }
 .sub-st { display: block; font-size: 24rpx; color: $text-muted; margin-top: 4rpx; }
+.sub-items { display: block; font-size: 22rpx; color: $text-muted; margin-top: 2rpx;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 单子单操作行 */
 .rowops { display: flex; flex-wrap: wrap; gap: 12rpx; padding: 12rpx 0 0 20rpx; }
 
-.code, .addr, .slot, .sla, .urged, .handover { display: block; }
+.code, .addr, .slot, .sla, .urged, .handover, .items { display: block; }
 .addr { font-size: 30rpx; font-weight: 600; color: $text; margin-top: 8rpx; }
+/* 商品摘要：取货/送达前核对名称与件数 */
+.items { font-size: 24rpx; color: $text-muted; margin-top: 4rpx;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 取货店铺：第一段到店取货与联系商家 */
+.store { margin-top: 10rpx; padding: 12rpx 16rpx; background: rgba(29, 201, 129, .06); border-radius: 12rpx; }
+.store-name { display: block; font-size: 24rpx; font-weight: 600; color: $text; }
+.store-addr { display: block; font-size: 22rpx; color: $text-muted; margin-top: 4rpx; }
+.store-phone { display: block; font-size: 22rpx; color: $brand-color; margin-top: 4rpx; }
 .handover { font-size: 24rpx; color: $brand-color; margin-top: 6rpx; }
 .handover-addr { display: block; font-size: 22rpx; color: $text-muted; margin-top: 2rpx; }
 .slot { font-size: 24rpx; color: $text-muted; margin-top: 8rpx; }

@@ -100,7 +100,8 @@
                     <text class="order-code">{{ $t('riderHome.waveTitle').replace('{n}', String(w.list.length)) }}</text>
                     <text class="fee">¥{{ fmt(w.list.reduce((s: number, t: any) => s + runnerFee(t), 0)) }}</text>
                 </view>
-                <text class="task-addr">{{ w.list[0].channelName || '' }} · {{ w.list[0].customFields?.campusZone || '' }} {{ w.list[0].customFields?.handoverPointName || '' }}</text>
+                <text class="task-addr">{{ storeLabel(w.list[0]) }} · {{ w.list[0].customFields?.campusZone || '' }} {{ w.list[0].customFields?.handoverPointName || '' }}</text>
+                <text class="task-items" v-if="waveItems(w)">{{ waveItems(w) }}</text>
                 <text class="task-handover">{{ w.list.map((t: any) => '#' + t.code).join(' / ') }}</text>
                 <button class="grab" :disabled="ownedGrabbing" @tap.stop="acceptOwnedWave(w)">
                     {{ ownedGrabbing ? $t('riderHome.locking') : $t('riderHome.waveAccept').replace('{n}', String(w.list.length)) }}
@@ -111,7 +112,8 @@
                     <text class="order-code">#{{ t.code }}</text>
                     <text class="fee">¥{{ fmt(runnerFee(t)) }}</text>
                 </view>
-                <text class="task-addr">{{ t.channelName || '' }} · {{ t.customFields?.campusZone || '' }} {{ buildingName(t) }}</text>
+                <text class="task-addr">{{ storeLabel(t) }} · {{ t.customFields?.campusZone || '' }} {{ buildingName(t) }}<text v-if="t.customFields?.deliveryDetail"> · {{ t.customFields.deliveryDetail }}</text></text>
+                <text class="task-items" v-if="t.itemSummary">{{ itemText(t) }}</text>
                 <text class="task-handover" v-if="relayOrder(t) && t.customFields?.handoverPointName">
                     {{ $t('riderHome.handoverPoint') }}：{{ t.customFields.handoverPointName }}
                 </text>
@@ -134,7 +136,8 @@
                     <text class="order-code">#{{ t.code }}<text v-if="isUrgent(t)" class="urgent">{{ $t('riderHome.urgent') }}</text><text v-if="routeCount(t) > 1" class="route-tag">{{ $t('riderHome.routeTag').replace('{n}', String(routeCount(t))) }}</text></text>
                     <text class="fee">¥{{ fmt(runnerFee(t)) }}</text>
                 </view>
-                <text class="task-addr">{{ t.channelName || '' }} · {{ t.customFields?.campusZone || '' }} {{ buildingName(t) }}</text>
+                <text class="task-addr">{{ storeLabel(t) }} · {{ t.customFields?.campusZone || '' }} {{ buildingName(t) }}<text v-if="t.customFields?.deliveryDetail"> · {{ t.customFields.deliveryDetail }}</text></text>
+                <text class="task-items" v-if="t.itemSummary">{{ itemText(t) }}</text>
                 <text class="task-handover" v-if="relayOrder(t) && t.customFields?.handoverPointName">
                     {{ $t('riderHome.handoverPoint') }}：{{ t.customFields.handoverPointName }}
                 </text>
@@ -273,6 +276,28 @@ function runnerFee(t: any) { return (t.shipping ?? 0) + (t.customFields?.tip ?? 
 function buildingName(t: any) {
     const id = t.customFields?.buildingId;
     return buildingMap.value[String(id)] ?? '';
+}
+
+/** 店铺名优先取下单快照（channelName 是渠道 code，如 t21） */
+function storeLabel(t: any) {
+    return String(t.customFields?.storeName || t.channelName || '');
+}
+
+/** 商品摘要 + 总件数：接单前核对商品（后端 itemSummary/itemCount） */
+function itemText(t: any) {
+    const summary = String(t.itemSummary ?? '');
+    const count = Number(t.itemCount ?? 0);
+    if (!summary) return '';
+    return count > 0 ? `${summary} · ${locale.t('riderHome.itemCount').replace('{n}', String(count))}` : summary;
+}
+
+/** 波次组商品摘要：多单合并展示，避免逐单过长 */
+function waveItems(w: any) {
+    const list = (w?.list ?? []) as any[];
+    const count = list.reduce((n, t) => n + Number(t.itemCount ?? 0), 0);
+    const summary = list.map((t) => String(t.itemSummary ?? '')).filter(Boolean).join(' / ');
+    if (!summary) return '';
+    return count > 0 ? `${summary} · ${locale.t('riderHome.itemCount').replace('{n}', String(count))}` : summary;
 }
 
 /** 进入配送中页继续处理已接单任务 */
@@ -625,6 +650,9 @@ async function grab(t: any) {
 .route-tag { margin-left: 12rpx; color: #0a8f4d; font-size: 22rpx; background: rgba(29, 201, 129, .12); padding: 2rpx 12rpx; border-radius: 999rpx; }
 .fee { font-size: 34rpx; font-weight: 700; color: $brand-color; }
 .task-addr { display: block; font-size: 30rpx; font-weight: 600; color: $text; margin-bottom: 6rpx; }
+/* 商品摘要：接单前核对商品名称与件数（过长省略，不撑破卡片） */
+.task-items { display: block; font-size: 24rpx; color: $text-muted; margin-bottom: 6rpx;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-handover { display: block; font-size: 24rpx; color: $brand-color; margin-bottom: 6rpx; }
 .task-route { display: block; font-size: 24rpx; color: $text-muted; margin-bottom: 20rpx; }
 .grab { background: $brand-color; color: #fff; border-radius: 999rpx; font-size: 30rpx; }

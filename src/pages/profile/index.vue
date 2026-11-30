@@ -34,7 +34,7 @@
     </view>
 
     <view class="profile-page__orders" v-if="logged">
-      <view class="order-shortcut" v-for="s in orderShortcuts" :key="s.label" @click="goOrdersTab(s.tab)">
+      <view class="order-shortcut" v-for="s in orderShortcuts" :key="s.label" @click="openOrderShortcut(s)">
         <view class="order-shortcut__icon">
           <text class="order-shortcut__ico">{{ $t(s.ico) }}</text>
           <text class="order-shortcut__badge" v-if="badgeCount(s) > 0">{{ badgeCount(s) > 99 ? '99+' : badgeCount(s) }}</text>
@@ -138,11 +138,11 @@ const displayName = computed(() => {
 });
 const langName = computed(() => locale.locale === 'en' ? locale.t('profile.langEn') : locale.t('profile.langZh'));
 
-const orderShortcuts: Array<{ ico: string; label: string; tab: string; badgeKey?: OrderBadgeKey }> = [
+const orderShortcuts: Array<{ ico: string; label: string; tab?: string; url?: string; badgeKey?: OrderBadgeKey }> = [
     { ico: 'profile.icoPay', label: 'profile.stWaitPay', tab: 'ArrangingPayment', badgeKey: 'waitPay' },
     { ico: 'profile.icoShip', label: 'profile.stWaitReceive', tab: 'PaymentAuthorized,PaymentSettled', badgeKey: 'waitReceive' },
     { ico: 'profile.icoReview', label: 'profile.stWaitReview', tab: 'Delivered', badgeKey: 'waitReview' },
-    { ico: 'profile.icoRefund', label: 'profile.stRefund', tab: '' },
+    { ico: 'profile.icoRefund', label: 'profile.stRefund', url: '/pkg-order/pages/after-sales' },
 ];
 
 function badgeCount(s: { badgeKey?: OrderBadgeKey }): number {
@@ -241,6 +241,11 @@ function goProfileEdit() {
 function goOrdersTab(tab: string) {
     uni.setStorageSync('orders_pending_tab', tab);
     uni.switchTab({ url: '/pages/orders/index' });
+}
+/** 订单快捷入口：状态类进订单页对应 tab，售后类直达售后列表 */
+function openOrderShortcut(s: { tab?: string; url?: string }) {
+    if (s.url) { nav(s.url); return; }
+    goOrdersTab(s.tab ?? '');
 }
 /** 我的订单：订单页是 tabBar 页，用 'ALL' 哨兵让 onShow 归一到「全部」tab 并刷新 */
 function goAllOrders() {

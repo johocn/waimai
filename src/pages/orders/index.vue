@@ -548,6 +548,12 @@ onShow(() => {
         uni.removeStorageSync('orders_pending_tab');
         // 'ALL' 是「我的订单 → 全部」哨兵：归一为空 tab（全部订单），并强制刷新
         const wanted = pending === 'ALL' ? '' : String(pending);
+        // 「我的订单」= 全部状态 + 全部时间 + 全部店铺：清掉上次持久化的筛选，避免只看到子集
+        if (pending === 'ALL' && (rangeFilter.value !== 'all' || storeFilter.value !== '')) {
+            rangeFilter.value = 'all';
+            storeFilter.value = '';
+            persistFilter();
+        }
         if (wanted !== activeTab.value) {
             activeTab.value = wanted;
             orders.value = []; page = 0; hasMore.value = true;

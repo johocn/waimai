@@ -520,6 +520,9 @@ const campusBuildingName = ref('');
 async function loadCampusBuildingName() {
     const cf = order.value?.customFields;
     if (!cf?.buildingId) { campusBuildingName.value = ''; return; }
+    // 后端按 buildingId 跨渠道解析的楼栋名优先（默认渠道上下文查不到店铺渠道楼栋）
+    const fromOrder = String((order.value as any)?.campusOrderDelivery?.buildingName ?? '');
+    if (fromOrder) { campusBuildingName.value = fromOrder; return; }
     try {
         const list = await fetchBuildings();
         campusBuildingName.value = String((list ?? []).find((b: any) => String(b.id) === String(cf.buildingId))?.name ?? '');

@@ -64,6 +64,7 @@ export const ORDER_FRAGMENT = `
             handoverPointName
             handoverPointAddress
             handoverAt
+            buildingName
         }
     }
 `;

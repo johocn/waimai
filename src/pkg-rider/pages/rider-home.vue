@@ -6,6 +6,14 @@
             </view>
             <text class="credit">{{ $t('riderHome.credit').replace('{n}', String(profile?.riderCredit ?? '--')) }}</text>
         </view>
+        <!-- 进行中任务：接单后退出/重新进入大厅时仍能看到自己的未完成订单（大厅只查待抢单，不含已接单） -->
+        <view v-if="activeTasks.length" class="task active-task" @tap="goDelivering">
+            <view class="active-head">
+                <text class="active-title">{{ $t('riderHome.activeTitle').replace('{n}', String(activeTasks.length)) }}</text>
+                <text class="active-go">{{ $t('riderHome.activeGo') }} ›</text>
+            </view>
+            <text class="active-sum">{{ activeSummary }}</text>
+        </view>
         <!-- P2-5 合规提醒：健康证/保险过期或背调未通过 → 禁止接单（后端同样拦截） -->
         <view class="comp-warn" v-if="compLevel !== 'ok'" :class="'cw-' + compLevel">
             <text class="cw-t">{{ $t('riderHome.compTip_' + compLevel) }}</text>
@@ -57,15 +65,18 @@
                 <text class="task-handover" v-if="t.handoverPointName">
                     {{ $t('riderHome.handoverPoint') }}：{{ t.handoverPointName }}
                 </text>
+                <text class="task-handover relay-addr" v-if="t.handoverPointAddress">📍 {{ t.handoverPointAddress }}</text>
                 <text class="task-handover" v-if="t.handoverSlot">
                     {{ $t('riderHome.slotNo').replace('{s}', t.handoverSlot) }}
                 </text>
                 <text v-if="t.reservedByMe && t.arrived" class="relay-eta relay-arrived">{{ $t('riderHome.relayArrived') }}</text>
+                <text v-if="t.reservedByMe && t.arrived" class="relay-tip">{{ $t('riderHome.relayPickupTip') }}</text>
                 <text v-else class="relay-eta">
                     {{ $t('riderHome.relayEta').replace('{t}', etaText(t)) }}<text v-if="t.reservedByMe"> · {{ expireText(t) }}</text>
                 </text>
                 <view v-if="!t.reservedByMe" class="relay-actions">
-                    <button class="grab" :disabled="relayBusy === String(t.id)" @tap.stop="reserve(t)">
+                    <button v-if="t.reservedByOther" class="grab" disabled>{{ $t('riderHome.relayReservedByOther') }}</button>
+                    <button v-else class="grab" :disabled="relayBusy === String(t.id)" @tap.stop="reserve(t)">
                         {{ relayBusy === String(t.id) ? $t('riderHome.locking') : $t('riderHome.relayReserve') }}
                     </button>
                 </view>
@@ -151,7 +162,7 @@
 import { fmtUser } from '../../utils/datetime';
 import { computed, ref } from 'vue';
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app';
-import { fetchHall, fetchOwnedPool, grabOrder, grabOrders, fetchBuildingMap, fetchRelayBoard, reserveRelay, releaseRelay } from '../../api/queries/hall';
+import { fetchHall, fetchMyTasks, fetchOwnedPool, grabOrder, grabOrders, fetchBuildingMap, fetchRelayBoard, reserveRelay, releaseRelay } from '../../api/queries/hall';
 import { acceptOwnedTask } from '../../api/queries/task-actions';
 import { myRiderProfile, riderOnline, riderHeartbeat } from '../../api/queries/rider';
 import { fetchMyRiderRating, fetchMyRiderReviews } from '../../api/queries/support';
@@ -202,6 +213,18 @@ const tasks = ref<any[]>([]);
 const ownedTasks = ref<any[]>([]);
 /** 接力预约（P0）：ETA 进入窗口的 R1/R2 单 + 本人已预约单 */
 const relayTasks = ref<any[]>([]);
+/** 进行中任务：大厅接口只返回待抢单，已接单未完成的单必须单独查询，否则退出配送页后无处可回 */
+const myTasks = ref<any[]>([]);
+const activeTasks = computed(() => myTasks.value.filter((t: any) =>
+    ['assigned', 'in_progress', 'exception'].includes(String(t.customFields?.deliveryStatus ?? '')),
+));
+const activeSummary = computed(() => {
+    const list = activeTasks.value;
+    const head = list.slice(0, 2)
+        .map((t: any) => `#${t.code}${t.customFields?.campusZone ? ' · ' + t.customFields.campusZone : ''}`)
+        .join('，');
+    return head + (list.length > 2 ? ' …' : '');
+});
 
 /** P1-4 第一段波次：自营池内同 routeGroupId ≥2 单聚合为一张波次卡（后端按店铺+交接点打组） */
 const ownedWaves = computed(() => groupOwnedWaves(ownedTasks.value));
@@ -252,6 +275,11 @@ function buildingName(t: any) {
     return buildingMap.value[String(id)] ?? '';
 }
 
+/** 进入配送中页继续处理已接单任务 */
+function goDelivering() {
+    uni.navigateTo({ url: '/pkg-rider/pages/rider-delivering' });
+}
+
 /** 接力单（R1/R2）：展示交接点，便于第一段送达 / 第二段取货 */
 function relayOrder(t: any) {
     return ['R1', 'R2'].includes(String(t.customFields?.fulfillmentRoute ?? ''));
@@ -273,15 +301,18 @@ function routeCount(t: any) {
 async function refresh() {
     if (!tasks.value.length) loading.value = true;
     try {
-        const [list, owned, relay] = await Promise.all([
+        const [list, owned, relay, mine] = await Promise.all([
             fetchHall(),
             fetchOwnedPool().catch(() => [] as any[]),
             // 预约看板失败不影响大厅主流程（老版本后端无该查询时静默为空）
             fetchRelayBoard().catch(() => [] as any[]),
+            // 进行中任务失败同样不阻塞大厅
+            fetchMyTasks().catch(() => [] as any[]),
         ]);
         tasks.value = list;
         ownedTasks.value = owned;
         relayTasks.value = relay;
+        myTasks.value = mine;
         loadError.value = '';
         // 勾选态跟着大厅刷新收敛：已被别人接走的单自动去掉，避免批量提交时整批失败
         if (picked.value.size) {
@@ -362,7 +393,14 @@ async function reserve(t: any) {
         if (res?.ok === false) {
             uni.showToast({ title: String(res.message || locale.t('riderHome.relayFail')).slice(0, 40), icon: 'none' });
         } else {
-            uni.showToast({ title: locale.t('riderHome.relayReserved'), icon: 'none' });
+            // 面对面交接：预约成功后明确交接点与取货方式，避免货到后不知道找谁要码
+            uni.showModal({
+                title: locale.t('riderHome.relayReserved'),
+                content: locale.t('riderHome.relayReservedTip')
+                    .replace('{p}', t.handoverPointName || locale.t('riderHome.handoverPoint'))
+                    .replace('{t}', etaText(t)),
+                showCancel: false,
+            });
         }
         await refresh();
     } catch (e: any) {
@@ -554,6 +592,8 @@ async function grab(t: any) {
 .relay-block { margin-bottom: 24rpx; }
 .relay-eta { display: block; font-size: 24rpx; color: $text-muted; margin-bottom: 8rpx; }
 .relay-arrived { color: $brand-color; font-weight: 600; }
+.relay-tip { display: block; font-size: 24rpx; color: #0a8f4d; margin-bottom: 8rpx; line-height: 1.5; }
+.relay-addr { color: $text-muted; }
 .relay-actions { display: flex; align-items: center; gap: 16rpx; }
 .relay-release { font-size: 24rpx; color: $text-muted; text-decoration: underline; }
 .owned-block { margin-bottom: 24rpx; }
@@ -567,6 +607,12 @@ async function grab(t: any) {
 .le-retry { font-size: 24rpx; color: $brand-color; font-weight: 600; padding: 4rpx 8rpx; }
 .tasks { display: flex; flex-direction: column; gap: 20rpx; }
 .task { background: $surface; border-radius: $radius-card; padding: 24rpx; border: 2rpx solid transparent; }
+/* 进行中任务入口：置顶且用品牌绿描边，提醒骑手先处理已接单任务 */
+.active-task { margin-top: 24rpx; border-color: rgba(10, 143, 77, .5); background: rgba(10, 143, 77, .04); }
+.active-head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
+.active-title { font-size: 30rpx; font-weight: 700; color: #0a8f4d; }
+.active-go { font-size: 26rpx; color: #0a8f4d; }
+.active-sum { display: block; margin-top: 8rpx; font-size: 24rpx; color: $text-muted; }
 .task.taken { opacity: .45; }
 .task.sel { border-color: $brand-color; background: rgba(255, 102, 0, .04); }
 .task-head { display: flex; align-items: center; gap: 12rpx; margin-bottom: 8rpx; }

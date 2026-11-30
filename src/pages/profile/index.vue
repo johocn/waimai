@@ -44,6 +44,7 @@
     </view>
 
     <view class="profile-page__menu">
+      <view class="menu-item" v-if="logged" @click="goAllOrders"><text>{{ $t('profile.myOrders') }}</text><text class="menu-arrow">></text></view>
       <view class="menu-item" v-if="logged" @click="nav('/pkg-user/pages/member')"><text>{{ $t('profile.member') }}</text><text class="menu-arrow">></text></view>
       <view class="menu-item" v-if="logged" @click="nav('/pkg-user/pages/wallet')"><text>{{ $t('profile.wallet') }}</text><text class="menu-arrow">></text></view>
       <view class="menu-item" v-if="logged" @click="nav('/pkg-user/pages/points-mall')"><text>{{ $t('profile.pointsMall') }}</text><text class="menu-arrow">></text></view>
@@ -239,6 +240,12 @@ function goProfileEdit() {
 }
 function goOrdersTab(tab: string) {
     uni.setStorageSync('orders_pending_tab', tab);
+    uni.switchTab({ url: '/pages/orders/index' });
+}
+/** 我的订单：订单页是 tabBar 页，用 'ALL' 哨兵让 onShow 归一到「全部」tab 并刷新 */
+function goAllOrders() {
+    if (!logged.value) { authStore.requireLogin(); return; }
+    uni.setStorageSync('orders_pending_tab', 'ALL');
     uni.switchTab({ url: '/pages/orders/index' });
 }
 async function goRiderCenter() {

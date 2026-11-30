@@ -5,7 +5,30 @@
             <text class="le-txt">{{ loadError }}</text>
             <text class="le-retry" @tap="refresh">{{ $t('riderDelivering.retry') }}</text>
         </view>
-        <EmptyState v-if="!loadError && !loading && !activeOrders.length && !recentDone.length" :text="$t('riderDelivering.empty')" />
+        <!-- 第一段送达交接点后：出示 4 位交接码，第二段骑手当面核对后取货（交付后订单离开任务列表，故本地缓存展示） -->
+        <view v-if="pendingHandovers.length" class="task-card handover-card">
+            <view class="ghead">
+                <text class="gname">{{ $t('riderDelivering.pendingHandoverTitle') }}</text>
+                <text class="gbadge">{{ pendingHandovers.length }}</text>
+            </view>
+            <text class="gmeta">{{ $t('riderDelivering.pendingHandoverTip') }}</text>
+            <view v-for="h in pendingHandovers" :key="h.orderId" class="ho-item">
+                <view class="ho-top">
+                    <text class="ho-order">#{{ h.orderCode }}</text>
+                    <text class="ho-point">{{ h.point || $t('riderDelivering.handoverPoint') }}</text>
+                </view>
+                <text class="ho-slot" v-if="h.slot">{{ $t('riderDelivering.handoverSlotLabel').replace('{s}', h.slot) }}</text>
+                <text class="ho-to" v-if="h.building">{{ $t('riderDelivering.pendingHandoverTo').replace('{b}', h.building) }}</text>
+                <text class="ho-code">{{ h.code }}</text>
+                <text class="ho-valid" :class="{ expired: handoverExpired(h) }">{{ handoverValidText(h) }}</text>
+                <view class="code-ops">
+                    <button class="act small" @tap="copyHandover(h)">{{ $t('riderDelivering.handoverCopy') }}</button>
+                    <button class="act ghost small" @tap="dismissHandover(h)">{{ $t('riderDelivering.handoverClose') }}</button>
+                </view>
+            </view>
+        </view>
+
+        <EmptyState v-if="!loadError && !loading && !activeOrders.length && !recentDone.length && !pendingHandovers.length" :text="$t('riderDelivering.empty')" />
 
         <!-- 全部送达后的完成态：任务接口会继续返回已送达单，activeOrders 为空时若只按 tasks 判空会整页空白 -->
         <view v-if="!loadError && !loading && !activeOrders.length && recentDone.length" class="task-card done-card">
@@ -34,6 +57,7 @@
             <text class="handover" v-if="relayOrder(g.orders[0]) && g.orders[0].customFields?.handoverPointName">
                 {{ $t('riderDelivering.handoverPoint') }}：{{ g.orders[0].customFields?.handoverPointName }}
             </text>
+            <text class="handover-addr" v-if="relayOrder(g.orders[0]) && g.orders[0].customFields?.handoverPointAddress">📍 {{ g.orders[0].customFields?.handoverPointAddress }}</text>
             <text class="gmeta warn" v-if="groupUrged(g)">{{ $t('riderDelivering.urgedGroup') }}</text>
             <!-- 整组导航：按多单路线导航到当前站（先取后送），首次点按自动规划该组 -->
             <button v-if="groupNavOrder(g)" class="act ghost small gnavbtn" :disabled="routeBusy" @tap="navGroupRoute(g)">
@@ -98,6 +122,7 @@
                 {{ $t('riderDelivering.handoverPoint') }}：{{ o.customFields?.handoverPointName }}
                 <text v-if="o.customFields?.handoverSlot"> · {{ $t('riderDelivering.handoverSlotLabel').replace('{s}', o.customFields.handoverSlot) }}</text>
             </text>
+            <text class="handover-addr" v-if="relayOrder(o) && o.customFields?.handoverPointAddress">📍 {{ o.customFields?.handoverPointAddress }}</text>
             <text class="slot" v-if="o.customFields?.deliverySlotText">{{ $t('riderDelivering.expectSlot').replace('{t}', o.customFields.deliverySlotText) }}</text>
             <text class="sla">{{ $t('riderDelivering.sla') }}</text>
             <text class="urged" v-if="o.customFields?.urged">{{ $t('riderDelivering.urged') }}</text>
@@ -464,6 +489,107 @@ function confirmCode() {
     codeDialog.value = null;
 }
 
+/* ===== 面对面交接：第一段送达交接点后展示 4 位交接码 =====
+ * 第一段送达后订单会回大厅（deliveryStaffId 清空），从我的任务里查不到码，
+ * 因此用后端 campusRiderOwnedArrived 的返回值在本地缓存；第二段骑手当面核对后取货。 */
+const HANDOVER_KEY = 'rider_handover_pending_v1';
+const HANDOVER_TTL_MS = 10 * 60_000;    // 与后端交接码有效期一致
+const HANDOVER_KEEP_MS = 60 * 60_000;   // 本地展示保留 60 分钟，覆盖第二段步行到点取货
+
+interface PendingHandover {
+    orderId: string;
+    orderCode: string;
+    code: string;
+    codeAt: number;
+    point: string;
+    slot: string;
+    building: string;
+    at: number;
+}
+
+const pendingHandovers = ref<PendingHandover[]>([]);
+
+function loadPendingHandovers() {
+    try {
+        const raw: any = uni.getStorageSync(HANDOVER_KEY);
+        let arr: any[] = [];
+        if (Array.isArray(raw)) arr = raw;
+        else if (typeof raw === 'string' && raw) arr = JSON.parse(raw);
+        const now = Date.now();
+        pendingHandovers.value = (Array.isArray(arr) ? arr : []).filter(
+            p => p?.orderId && p?.code && Number(p.at) && now - Number(p.at) < HANDOVER_KEEP_MS,
+        );
+    } catch {
+        pendingHandovers.value = [];
+    }
+}
+
+function savePendingHandovers() {
+    try {
+        uni.setStorageSync(HANDOVER_KEY, JSON.stringify(pendingHandovers.value));
+    } catch { /* 本地存储异常不阻断交接展示 */ }
+}
+
+/** 交接成功写入待出示列表：优先用接口返回的最新码，缺字段回退本地任务数据 */
+function addPendingHandover(o: any, returned?: any): PendingHandover | null {
+    const cf: any = returned?.customFields ?? o?.customFields ?? {};
+    const code = String(cf.handoverCode ?? '');
+    if (!code) return null;
+    const rawAt = cf.handoverCodeAt ?? cf.handoverAt;
+    let codeAt = Number(rawAt);
+    if (!Number.isFinite(codeAt)) codeAt = rawAt ? Date.parse(String(rawAt)) : NaN;
+    if (!Number.isFinite(codeAt)) codeAt = Date.now();
+    const item: PendingHandover = {
+        orderId: String(o.id),
+        orderCode: String(o.code ?? ''),
+        code,
+        codeAt,
+        point: String(cf.handoverPointName ?? o?.customFields?.handoverPointName ?? ''),
+        slot: String(cf.handoverSlot ?? o?.customFields?.handoverSlot ?? ''),
+        building: buildingName(o),
+        at: Date.now(),
+    };
+    pendingHandovers.value = [item, ...pendingHandovers.value.filter(p => p.orderId !== item.orderId)];
+    savePendingHandovers();
+    return item;
+}
+
+function dismissHandover(h: PendingHandover) {
+    pendingHandovers.value = pendingHandovers.value.filter(p => p.orderId !== h.orderId);
+    savePendingHandovers();
+}
+
+function copyHandover(h: PendingHandover) {
+    uni.setClipboardData({
+        data: h.code,
+        success: () => uni.showToast({ title: locale.t('riderDelivering.handoverCopied'), icon: 'none' }),
+    });
+}
+
+function handoverExpired(h: PendingHandover) {
+    return Date.now() - h.codeAt > HANDOVER_TTL_MS;
+}
+
+/** 有效至 HH:mm；已超时给出兜底提示（派单时后端会续期，不武断说“已失效”） */
+function handoverValidText(h: PendingHandover) {
+    if (handoverExpired(h)) return locale.t('riderDelivering.handoverExpiredTip');
+    const d = new Date(h.codeAt + HANDOVER_TTL_MS);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return locale.t('riderDelivering.handoverValidUntil').replace('{t}', `${p(d.getHours())}:${p(d.getMinutes())}`);
+}
+
+/** 批量交接：逐单列出新码，避免一次生成多个码时骑手漏看 */
+function showHandoverBatch(items: PendingHandover[]) {
+    const lines = items.map(h => `#${h.orderCode}  ${h.code}`).join('\n');
+    uni.showModal({
+        title: locale.t('riderDelivering.handoverBatchTitle'),
+        content: `${lines}\n${locale.t('riderDelivering.pendingHandoverTip')}`,
+        showCancel: false,
+    });
+}
+
+loadPendingHandovers();
+
 // 货到付款实收金额（送达前必填）：与取餐码同样的 Promise 化输入框
 const cashDialog = ref<{ order: any; expected: number; value: string; resolve: (v: number | null) => void } | null>(null);
 
@@ -509,6 +635,7 @@ onShow(async () => {
         return uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pkg-rider/pages/rider-delivering') });
     }
     stopTimers();
+    loadPendingHandovers();
     buildingMap.value = await fetchBuildingMap().catch(() => ({}));
     await refresh();
     timer = setInterval(refresh, 8000);   // spec §6.2 任务页 8s 轮询
@@ -736,7 +863,7 @@ async function refreshHandoverCode(o: any) {
         const code = await resendHandoverCode(o.id, o.channelToken);
         uni.showModal({
             title: locale.t('riderDelivering.codeRefreshed'),
-            content: locale.t('riderDelivering.codeRefreshedTip').replace('{code}', code),
+            content: `${locale.t('riderDelivering.codeRefreshedTip').replace('{code}', code)}\n${locale.t('riderDelivering.codeRefreshWarn')}`,
             showCancel: false,
         });
     } catch (e: any) {
@@ -765,16 +892,21 @@ async function deliverGroup(g: any) {
         const photo = needPhoto ? await takePhoto() : '';   // 送达拍照必填（spec §6.2.2），批量共用一张
         busy.value = true;
         let ok = 0;
+        const madeCodes: PendingHandover[] = [];
         for (const o of targets) {
             try {
-                if (needsHandoverPoint(o)) await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
-                else await deliverTask(o.id, [photo], undefined, o.channelToken, cashMap.get(String(o.id)));
+                if (needsHandoverPoint(o)) {
+                    const ret = await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
+                    const h = addPendingHandover(o, ret);
+                    if (h) madeCodes.push(h);
+                } else await deliverTask(o.id, [photo], undefined, o.channelToken, cashMap.get(String(o.id)));
                 checked.value.delete(String(o.id));
                 ok++;
             } catch { /* 单单失败不阻断其余子单，refresh 后状态如实 */ }
         }
         checked.value = new Set(checked.value);
-        uni.showToast({ title: locale.t('riderDelivering.deliveredN').replace('{n}', String(ok)), icon: 'success' });
+        if (madeCodes.length) showHandoverBatch(madeCodes);
+        else uni.showToast({ title: locale.t('riderDelivering.deliveredN').replace('{n}', String(ok)), icon: 'success' });
     } catch (e: any) {
         if (e?.message !== 'cancel') {
             uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverFail'), icon: 'none' });
@@ -803,12 +935,24 @@ async function deliverOne(o: any) {
     }
 }
 
-/** 自营 R1/R2：送达校园交接点（订单入厅等待拾光传信者接力，无需送达照片） */
+/** 自营 R1/R2：送达校园交接点（订单入厅等待拾光传信者接力，无需送达照片）；
+ *  送达即生成 4 位交接码，留在交接点向第二段骑手出示、当面核对 */
 async function ownedArrive(o: any) {
     busy.value = true;
     try {
-        await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
-        uni.showToast({ title: locale.t('riderDelivering.deliverHandoverDone'), icon: 'none' });
+        const ret = await ownedArrivedTask(o.id, undefined, undefined, o.channelToken);
+        const h = addPendingHandover(o, ret);
+        if (h) {
+            uni.showModal({
+                title: locale.t('riderDelivering.handoverReadyTitle'),
+                content: locale.t('riderDelivering.handoverReadyTip')
+                    .replace('{code}', h.code)
+                    .replace('{p}', h.point || locale.t('riderDelivering.navHandover')),
+                showCancel: false,
+            });
+        } else {
+            uni.showToast({ title: locale.t('riderDelivering.deliverHandoverDone'), icon: 'none' });
+        }
     } catch (e: any) {
         uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.deliverHandoverFail'), icon: 'none' });
     } finally {
@@ -1169,6 +1313,7 @@ async function submitException() {
 .code, .addr, .slot, .sla, .urged, .handover { display: block; }
 .addr { font-size: 30rpx; font-weight: 600; color: $text; margin-top: 8rpx; }
 .handover { font-size: 24rpx; color: $brand-color; margin-top: 6rpx; }
+.handover-addr { display: block; font-size: 22rpx; color: $text-muted; margin-top: 2rpx; }
 .slot { font-size: 24rpx; color: $text-muted; margin-top: 8rpx; }
 .sla { font-size: 24rpx; color: $text-muted; margin-top: 4rpx; }
 .urged { font-size: 24rpx; color: #e02020; margin-top: 8rpx; }
@@ -1233,4 +1378,16 @@ async function submitException() {
 .done-row { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; padding: 16rpx 0; border-bottom: 1rpx solid rgba(0, 0, 0, .06); }
 .done-zone { font-size: 24rpx; color: $text-muted; }
 .done-amt { font-size: 28rpx; font-weight: 600; color: #0a8f4d; }
+
+/* 第一段待交接：向第二段骑手出示的大号交接码 */
+.handover-card { border: 2rpx solid $brand-color; background: rgba(29, 201, 129, .06); }
+.ho-item { padding: 20rpx 0; border-top: 1rpx solid rgba(0, 0, 0, .06); }
+.ho-item:first-of-type { border-top: 0; }
+.ho-top { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.ho-order { font-size: 24rpx; color: $text-muted; }
+.ho-point { font-size: 26rpx; font-weight: 600; color: $text; }
+.ho-slot, .ho-to { display: block; font-size: 24rpx; color: $text-muted; margin-top: 4rpx; }
+.ho-code { display: block; font-size: 88rpx; line-height: 1.15; font-weight: 700; letter-spacing: 16rpx; text-align: center; color: #0a8f4d; margin: 12rpx 0 4rpx; }
+.ho-valid { display: block; font-size: 22rpx; color: $text-muted; text-align: center; margin-bottom: 12rpx; }
+.ho-valid.expired { color: #dc2626; }
 </style>

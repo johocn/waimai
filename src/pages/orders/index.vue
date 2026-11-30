@@ -546,12 +546,15 @@ onShow(() => {
     const pending = uni.getStorageSync('orders_pending_tab');
     if (pending !== '' && pending !== null && pending !== undefined) {
         uni.removeStorageSync('orders_pending_tab');
-        if (pending !== activeTab.value) {
-            activeTab.value = pending as string;
+        // 'ALL' 是「我的订单 → 全部」哨兵：归一为空 tab（全部订单），并强制刷新
+        const wanted = pending === 'ALL' ? '' : String(pending);
+        if (wanted !== activeTab.value) {
+            activeTab.value = wanted;
             orders.value = []; page = 0; hasMore.value = true;
             loadData();
             return;
         }
+        if (pending === 'ALL') { void refreshData(); return; }
     }
     if (orders.value.length === 0) loadData();
 });

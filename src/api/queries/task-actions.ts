@@ -66,7 +66,13 @@ const ACCEPT_OWNED = gql`
 const OWNED_ARRIVED = gql`
     mutation campusRiderOwnedArrived($orderId: ID!, $photos: [String!], $note: String) {
         campusRiderOwnedArrived(orderId: $orderId, photos: $photos, note: $note) {
-            id customFields { deliveryStatus }
+            id customFields {
+                deliveryStatus
+                handoverCode
+                handoverCodeAt
+                handoverPointName
+                handoverSlot
+            }
         }
     }
 `;

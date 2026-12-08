@@ -44,7 +44,7 @@
                 </view>
                 <text class="rt__contact" @tap="callStore">{{ $t('riderTracking.contactStore') }}</text>
             </view>
-            <text class="rt__matching" v-else>{{ relayWaiting ? $t('riderTracking.relaying') : $t('riderTracking.matching') }}</text>
+            <text class="rt__matching" v-else>{{ matchingText }}</text>
 
             <view class="rt__eta">
                 <view class="rt__eta-main">
@@ -82,10 +82,12 @@
 import { ref, computed } from 'vue';
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app';
 import { getOrderByCode } from '../../api/queries/order';
-import { fetchOrderRider, urgeOrder } from '../../api/mutations/campus';
+import { fetchOrderRider, fetchOrderFulfillment, urgeOrder } from '../../api/mutations/campus';
 import { fetchStoreList } from '../../api/queries/waimai';
 import { isNoRiderFinal, isExceptionFinal } from '../../utils/timeline';
 import { isRelayWaiting } from '../../utils/relay';
+import { openFulfillmentStream } from '../../utils/fulfillment-stream';
+import type { FulfillmentSnapshotDto } from '../../utils/fulfillment-stream';
 import { useLocaleStore } from '../../stores/locale';
 
 interface LatLng { lat: number; lng: number }
@@ -96,6 +98,8 @@ const code = ref('');
 const orderId = ref('');
 const order = ref<any>(null);
 const rider = ref<any>(null);
+/** 统一履约投影（SSE / GraphQL 同口径） */
+const fulfillment = ref<FulfillmentSnapshotDto | null>(null);
 const lastAt = ref(0);
 const failed = ref(false);
 const follow = ref(true);
@@ -105,6 +109,9 @@ const track = ref<TrackPoint[]>([]);
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
+let closeStream: (() => void) | null = null;
+/** 跟踪会话令牌：避免页面重入后旧流/旧请求回写 */
+let trackingToken = 0;
 let loaded = false;
 
 // H5 下由 main.ts 从 VITE_QQMAP_KEY 注入 __uniConfig.qqMapKey；未配置则底图不可用
@@ -123,7 +130,25 @@ const status = computed(() => rider.value?.deliveryStatus ?? cf.value.deliverySt
 const relayWaiting = computed(() => isRelayWaiting(cf.value, !!rider.value, !!terminal.value));
 const hasMapPoint = computed(() => !!(location.value || destination.value));
 
+/** 无骑手时的状态文案：优先用后端统一投影，兜底原「匹配/接力」文案 */
+const matchingText = computed(() => {
+    const snap = fulfillment.value;
+    if (snap?.statusText) return snap.statusText;
+    return relayWaiting.value ? t('relaying') : t('matching');
+});
+
 const terminal = computed(() => {
+    const snap = fulfillment.value;
+    if (snap) {
+        switch (snap.statusKey) {
+            case 'cancelled': return 'Cancelled';
+            case 'delivered': return 'Delivered';
+            case 'exception': return 'ExceptionPending';
+            case 'exception_done': return 'ExceptionDone';
+            case 'no_rider': return 'NoRider';
+            default: return '';
+        }
+    }
     if (order.value?.state === 'Cancelled') return 'Cancelled';
     if (status.value === 'delivered') return 'Delivered';
     if (status.value === 'exception') return isExceptionFinal(cf.value.hallStatus ?? null) ? 'ExceptionDone' : 'ExceptionPending';
@@ -172,6 +197,18 @@ const mapCenter = computed<LatLng>(() => (locked.value ? locked.value.center : c
 const mapScaleView = computed(() => (locked.value ? locked.value.scale : mapScale.value));
 
 const etaText = computed(() => {
+    const snap = fulfillment.value;
+    if (snap) {
+        if (snap.flags.isTerminal) return terminalText.value || snap.statusText;
+        if (snap.flags.isDelayed && snap.eta.overdueMinutes > 0) {
+            return t('etaOverdue').replace('{n}', String(snap.eta.overdueMinutes));
+        }
+        if (snap.eta.source === 'rider' || snap.eta.source === 'promised') {
+            const m = snap.eta.minutes;
+            if (m <= 0) return t('etaSoon');
+            return t('etaMinutes').replace('{n}', String(m));
+        }
+    }
     if (terminal.value) return terminalText.value || t('matching');
     if (relayWaiting.value) return t('etaRelay');
     const eta = rider.value?.etaMinutes;
@@ -194,6 +231,7 @@ const updatedText = computed(() => {
 
 const urged = computed(() => !!cf.value.urged);
 const canUrge = computed(() => {
+    if (fulfillment.value) return !!fulfillment.value.flags.canUrge;
     if (terminal.value) return false;
     return ['assigned', 'in_progress'].includes(status.value);
 });
@@ -261,7 +299,27 @@ const polylines = computed(() => {
     return arr;
 });
 
+/** 后端节点 key → C 端 i18n 文案（未知 key 直接用后端 label） */
+const STEP_LABEL_KEY: Record<string, string> = {
+    placed: 'stepPlaced',
+    paid: 'stepPaid',
+    merchant_accept: 'stepMerchant',
+    leg1_arrive: 'stepLeg1',
+    handover: 'stepHandover',
+    rider_assign: 'timelineAssigned',
+    rider_pickup: 'timelinePicked',
+    delivering: 'timelineDelivering',
+    delivered: 'timelineDelivered',
+};
+
 const steps = computed(() => {
+    const snap = fulfillment.value;
+    if (snap?.timeline?.length) {
+        return snap.timeline.map(n => {
+            const key = STEP_LABEL_KEY[n.key];
+            return { key: n.key, label: key ? t(key) : n.label, done: n.done, active: n.active };
+        });
+    }
     const s = status.value;
     const picked = s === 'in_progress' || s === 'delivered';
     const delivered = s === 'delivered';
@@ -323,22 +381,71 @@ async function reloadOrder() {
     } catch (_e) { /* ignore */ }
 }
 
+function applySnapshot(snap: FulfillmentSnapshotDto) {
+    fulfillment.value = snap;
+    failed.value = false;
+    lastAt.value = Date.now();
+    rider.value = snap.rider ?? null;
+    const loc = snap.rider?.location;
+    if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) pushTrackPoint(loc);
+}
+
+async function loadSnapshot(): Promise<FulfillmentSnapshotDto | null> {
+    if (!orderId.value) return null;
+    try {
+        const snap: FulfillmentSnapshotDto = await fetchOrderFulfillment(orderId.value);
+        if (snap) applySnapshot(snap);
+        return snap ?? null;
+    } catch (_e) {
+        failed.value = true;
+        return null;
+    }
+}
+
 async function poll() {
     if (!orderId.value) return;
-    try {
-        applyRider(await fetchOrderRider(orderId.value));
-    } catch (_e) {
-        failed.value = true;   // 保留上一次数据，仅标记更新失败
+    const snap = await loadSnapshot();
+    if (!snap) {
+        // 投影接口异常时退回原骑手卡接口，保证地图不中断
+        try {
+            applyRider(await fetchOrderRider(orderId.value));
+        } catch (_e) {
+            failed.value = true;
+        }
     }
     if (terminal.value) stopPolling();
 }
 
-function startPolling() {
+function stopStream() {
+    if (closeStream) {
+        closeStream();
+        closeStream = null;
+    }
+}
+
+/** 先拉首帧快照，再按端能力选择 SSE 或 10s 轮询 */
+async function startTracking() {
     stopPolling();
+    stopStream();
     if (!orderId.value) return;
-    poll();
-    timer = setInterval(poll, 10000);
+    const my = ++trackingToken;
     tick = setInterval(() => { now.value = Date.now(); }, 1000);
+
+    const snap = await loadSnapshot();
+    if (my !== trackingToken) return;
+    if (snap?.flags?.isTerminal) {
+        stopPolling();
+        return;
+    }
+
+    closeStream = openFulfillmentStream({
+        orderId: orderId.value,
+        onSnapshot: (s) => { if (my === trackingToken) applySnapshot(s); },
+        onDone: () => { if (my === trackingToken) { stopStream(); stopPolling(); } },
+        onError: () => { if (my === trackingToken) failed.value = true; },
+    });
+    // 小程序/App 不支持流式读取：保持原 10s 轮询
+    if (!closeStream) timer = setInterval(poll, 10000);
 }
 
 function stopPolling() {
@@ -409,10 +516,18 @@ onShow(async () => {
     } else {
         await reloadOrder();
     }
-    startPolling();
+    await startTracking();
 });
-onHide(stopPolling);
-onUnload(stopPolling);
+onHide(() => {
+    trackingToken += 1;
+    stopStream();
+    stopPolling();
+});
+onUnload(() => {
+    trackingToken += 1;
+    stopStream();
+    stopPolling();
+});
 </script>
 
 <style lang="scss" scoped>

@@ -56,6 +56,33 @@ export const CAMPUS_ORDER_RIDER = gql`
     }
 `;
 
+/** 统一履约投影（P0）：状态机 + 时间线 + ETA + 骑手 + 行动标记，与 SSE 同口径 */
+export const ORDER_FULFILLMENT = gql`
+    query orderFulfillment($orderId: ID!) {
+        orderFulfillment(orderId: $orderId) {
+            statusKey
+            statusText
+            promisedAt
+            deliveredAt
+            updatedAt
+            eta { minutes at overdueMinutes source }
+            flags { canTrack canUrge isDelayed isTerminal }
+            timeline { key label done active at }
+            rider {
+                realName
+                phone
+                credit
+                deliveryStatus
+                distanceMeters
+                etaMinutes
+                relayStage
+                location { lat lng }
+                destination { name detail lat lng }
+            }
+        }
+    }
+`;
+
 /** 我的骑手档案：riderStatus 为 null/PENDING/REJECTED/APPROVED（未登录时后端直接报未授权） */
 export const MY_RIDER_PROFILE = gql`
     query myRiderProfile {
@@ -72,6 +99,7 @@ export function fetchZones() { return getGraphQLClient().request(CAMPUS_ZONES).t
 export function fetchBuildings(zoneId?: string) { return getGraphQLClient().request(CAMPUS_BUILDINGS, { zoneId }).then((r: any) => r?.campusBuildings ?? []); }
 export function fetchSlots() { return getGraphQLClient().request(CAMPUS_SHOP_SLOTS).then((r: any) => r?.campusShopSlots ?? []); }
 export function fetchOrderRider(orderId: string) { return getGraphQLClient().request(CAMPUS_ORDER_RIDER, { orderId }).then((r: any) => r?.campusOrderRider); }
+export function fetchOrderFulfillment(orderId: string) { return getGraphQLClient().request(ORDER_FULFILLMENT, { orderId }).then((r: any) => r?.orderFulfillment); }
 export function fetchMyRiderProfile() { return getGraphQLClient().request(MY_RIDER_PROFILE).then((r: any) => r?.myRiderProfile); }
 
 /** R2: 确认快递已到校（幂等；后端校验归属/R2/状态） */

@@ -60,6 +60,9 @@ importers:
       '@playwright/test':
         specifier: ^1.65.2
         version: 1.65.2
+      miniprogram-automator:
+        specifier: ^0.13.0
+        version: 0.13.0
       sass:
         specifier: ^1.89.0
         version: 1.105.1
@@ -643,6 +646,10 @@ packages:
     engines: {node: '>=6.9.0'}
     peerDependencies:
       '@babel/core': ^7.0.0
+
+  '@babel/polyfill@7.12.1':
+    resolution: {integrity: sha512-X0pi0V6gxLi6lFZpGmeNa4zxtwEmCs42isWLNjZZDE0Y8yVfgu0T2OAHlzBbdYlqbW/YXVvoBHpATEM+goCj8g==}
+    deprecated: 🚨 This package has been deprecated in favor of separate inclusion of a polyfill and regenerator-runtime (when needed). See the @babel/polyfill docs (https://babeljs.io/docs/en/babel-polyfill) for more information.
 
   '@babel/preset-env@7.29.7':
     resolution: {integrity: sha512-GYzX36n1nsciIb0uyH0GHwxwtNwPQIcpxSeiVLDtG/B7jB5xXgchnmL1f/jCX5o+pwnaDBtO60ONSJhEBJfxYA==}
@@ -1300,14 +1307,30 @@ packages:
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/bmp@0.6.8':
+    resolution: {integrity: sha512-uxVgSkI62uAzk5ZazYHEHBehow590WAkLKmDXLzkr/XP/Hv2Fx1T4DKwJ/15IY5ktq5VAhAUWGXTyd8KWFsx7w==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/core@0.10.3':
     resolution: {integrity: sha512-Gd5IpL3U2bFIO57Fh/OA3HCpWm4uW/pU01E75rI03BXfTdz3T+J7TwvyG1XaqsQ7/DSlS99GXtLQPlfFIe28UA==}
+
+  '@jimp/core@0.6.8':
+    resolution: {integrity: sha512-JOFqBBcSNiDiMZJFr6OJqC6viXj5NVBQISua0eacoYvo4YJtTajOIxC4MqWyUmGrDpRMZBR8QhSsIOwsFrdROA==}
 
   '@jimp/custom@0.10.3':
     resolution: {integrity: sha512-nZmSI+jwTi5IRyNLbKSXQovoeqsw+D0Jn0SxW08wYQvdkiWA8bTlDQFgQ7HVwCAKBm8oKkDB/ZEo9qvHJ+1gAQ==}
 
+  '@jimp/custom@0.6.8':
+    resolution: {integrity: sha512-FrYlzZRVXP2vuVwd7Nc2dlK+iZk4g6IaT1Ib8Z6vU5Kkwlt83FJIPJ2UUFABf3bF5big0wkk8ZUihWxE4Nzdng==}
+
   '@jimp/gif@0.10.3':
     resolution: {integrity: sha512-vjlRodSfz1CrUvvrnUuD/DsLK1GHB/yDZXHthVdZu23zYJIW7/WrIiD1IgQ5wOMV7NocfrvPn2iqUfBP81/WWA==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/gif@0.6.8':
+    resolution: {integrity: sha512-yyOlujjQcgz9zkjM5ihZDEppn9d1brJ7jQHP5rAKmqep0G7FU1D0AKcV+Ql18RhuI/CgWs10wAVcrQpmLnu4Yw==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1316,13 +1339,28 @@ packages:
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/jpeg@0.6.8':
+    resolution: {integrity: sha512-rGtXbYpFXAn471qLpTGvhbBMNHJo5KiufN+vC5AWyufntmkt5f0Ox2Cx4ijuBMDtirZchxbMLtrfGjznS4L/ew==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/plugin-blit@0.10.3':
     resolution: {integrity: sha512-5zlKlCfx4JWw9qUVC7GI4DzXyxDWyFvgZLaoGFoT00mlXlN75SarlDwc9iZ/2e2kp4bJWxz3cGgG4G/WXrbg3Q==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/plugin-blit@0.6.8':
+    resolution: {integrity: sha512-7Tl6YpKTSpvwQbnGNhsfX2zyl3jRVVopd276Y2hF2zpDz9Bycow7NdfNU/4Nx1jaf96X6uWOtSVINcQ7rGd47w==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/plugin-blur@0.10.3':
     resolution: {integrity: sha512-cTOK3rjh1Yjh23jSfA6EHCHjsPJDEGLC8K2y9gM7dnTUK1y9NNmkFS23uHpyjgsWFIoH9oRh2SpEs3INjCpZhQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/plugin-blur@0.6.8':
+    resolution: {integrity: sha512-NpZCMKxXHLDQsX9zPlWtpMA660DQStY6/z8ZetyxCDbqrLe9YCXpeR4MNhdJdABIiwTm1W5FyFF4kp81PHJx3Q==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1336,8 +1374,21 @@ packages:
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/plugin-color@0.6.8':
+    resolution: {integrity: sha512-jjFyU0zNmGOH2rjzHuOMU4kaia0oo82s/7UYfn5h7OUkmUZTd6Do3ZSK1PiXA7KR+s4B76/Omm6Doh/0SGb7BQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/plugin-contain@0.10.3':
     resolution: {integrity: sha512-bYJKW9dqzcB0Ihc6u7jSyKa3juStzbLs2LFr6fu8TzA2WkMS/R8h+ddkiO36+F9ILTWHP0CIA3HFe5OdOGcigw==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+      '@jimp/plugin-blit': '>=0.3.5'
+      '@jimp/plugin-resize': '>=0.3.5'
+      '@jimp/plugin-scale': '>=0.3.5'
+
+  '@jimp/plugin-contain@0.6.8':
+    resolution: {integrity: sha512-p/P2wCXhAzbmEgXvGsvmxLmbz45feF6VpR4m9suPSOr8PC/i/XvTklTqYEUidYYAft4vHgsYJdS74HKSMnH8lw==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
       '@jimp/plugin-blit': '>=0.3.5'
@@ -1352,8 +1403,21 @@ packages:
       '@jimp/plugin-resize': '>=0.3.5'
       '@jimp/plugin-scale': '>=0.3.5'
 
+  '@jimp/plugin-cover@0.6.8':
+    resolution: {integrity: sha512-2PvWgk+PJfRsfWDI1G8Fpjrsu0ZlpNyZxO2+fqWlVo6y/y2gP4v08FqvbkcqSjNlOu2IDWIFXpgyU0sTINWZLg==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+      '@jimp/plugin-crop': '>=0.3.5'
+      '@jimp/plugin-resize': '>=0.3.5'
+      '@jimp/plugin-scale': '>=0.3.5'
+
   '@jimp/plugin-crop@0.10.3':
     resolution: {integrity: sha512-nB7HgOjjl9PgdHr076xZ3Sr6qHYzeBYBs9qvs3tfEEUeYMNnvzgCCGtUl6eMakazZFCMk3mhKmcB9zQuHFOvkg==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/plugin-crop@0.6.8':
+    resolution: {integrity: sha512-CbrcpWE2xxPK1n/JoTXzhRUhP4mO07mTWaSavenCg664oQl/9XCtL+A0FekuNHzIvn4myEqvkiTwN7FsbunS/Q==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1362,8 +1426,18 @@ packages:
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/plugin-displace@0.6.8':
+    resolution: {integrity: sha512-RmV2bPxoPE6mrPxtYSPtHxm2cGwBQr5a2p+9gH6SPy+eUMrbGjbvjwKNfXWUYD0leML+Pt5XOmAS9pIROmuruQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/plugin-dither@0.10.3':
     resolution: {integrity: sha512-JCX/oNSnEg1kGQ8ffZ66bEgQOLCY3Rn+lrd6v1jjLy/mn9YVZTMsxLtGCXpiCDC2wG/KTmi4862ysmP9do9dAQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/plugin-dither@0.6.8':
+    resolution: {integrity: sha512-x6V/qjxe+xypjpQm7GbiMNqci1EW5UizrcebOhHr8AHijOEqHd2hjXh5f6QIGfrkTFelc4/jzq1UyCsYntqz9Q==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1378,8 +1452,19 @@ packages:
       '@jimp/custom': '>=0.3.5'
       '@jimp/plugin-rotate': '>=0.3.5'
 
+  '@jimp/plugin-flip@0.6.8':
+    resolution: {integrity: sha512-4il6Da6G39s9MyWBEee4jztEOUGJ40E6OlPjkMrdpDNvge6hYEAB31BczTYBP/CEY74j4LDSoY5LbcU4kv06yA==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+      '@jimp/plugin-rotate': '>=0.3.5'
+
   '@jimp/plugin-gaussian@0.10.3':
     resolution: {integrity: sha512-25eHlFbHUDnMMGpgRBBeQ2AMI4wsqCg46sue0KklI+c2BaZ+dGXmJA5uT8RTOrt64/K9Wz5E+2n7eBnny4dfpQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/plugin-gaussian@0.6.8':
+    resolution: {integrity: sha512-pVOblmjv7stZjsqloi4YzHVwAPXKGdNaHPhp4KP4vj41qtc6Hxd9z/+VWGYRTunMFac84gUToe0UKIXd6GhoKw==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1388,13 +1473,28 @@ packages:
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/plugin-invert@0.6.8':
+    resolution: {integrity: sha512-11zuLiXDHr6tFv4U8aieXqNXQEKbDbSBG/h+X62gGTNFpyn8EVPpncHhOqrAFtZUaPibBqMFlNJ15SzwC7ExsQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/plugin-mask@0.10.3':
     resolution: {integrity: sha512-twrg8q8TIhM9Z6Jcu9/5f+OCAPaECb0eKrrbbIajJqJ3bCUlj5zbfgIhiQIzjPJ6KjpnFPSqHQfHkU1Vvk/nVw==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/plugin-mask@0.6.8':
+    resolution: {integrity: sha512-hZJ0OiKGJyv7hDSATwJDkunB1Ie80xJnONMgpUuUseteK45YeYNBOiZVUe8vum8QI1UwavgBzcvQ9u4fcgXc9g==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/plugin-normalize@0.10.3':
     resolution: {integrity: sha512-xkb5eZI/mMlbwKkDN79+1/t/+DBo8bBXZUMsT4gkFgMRKNRZ6NQPxlv1d3QpRzlocsl6UMxrHnhgnXdLAcgrXw==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/plugin-normalize@0.6.8':
+    resolution: {integrity: sha512-Q4oYhU+sSyTJI7pMZlg9/mYh68ujLfOxXzQGEXuw0sHGoGQs3B0Jw7jmzGa6pIS06Hup5hD2Zuh1ppvMdjJBfQ==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1404,8 +1504,19 @@ packages:
       '@jimp/custom': '>=0.3.5'
       '@jimp/plugin-blit': '>=0.3.5'
 
+  '@jimp/plugin-print@0.6.8':
+    resolution: {integrity: sha512-2aokejGn4Drv1FesnZGqh5KEq0FQtR0drlmtyZrBH+r9cx7hh0Qgf4D1BOTDEgXkfSSngjGRjKKRW/fwOrVXYw==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+      '@jimp/plugin-blit': '>=0.3.5'
+
   '@jimp/plugin-resize@0.10.3':
     resolution: {integrity: sha512-rf8YmEB1d7Sg+g4LpqF0Mp+dfXfb6JFJkwlAIWPUOR7lGsPWALavEwTW91c0etEdnp0+JB9AFpy6zqq7Lwkq6w==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/plugin-resize@0.6.8':
+    resolution: {integrity: sha512-27nPh8L1YWsxtfmV/+Ub5dOTpXyC0HMF2cu52RQSCYxr+Lm1+23dJF70AF1poUbUe+FWXphwuUxQzjBJza9UoA==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1417,8 +1528,22 @@ packages:
       '@jimp/plugin-crop': '>=0.3.5'
       '@jimp/plugin-resize': '>=0.3.5'
 
+  '@jimp/plugin-rotate@0.6.8':
+    resolution: {integrity: sha512-GbjETvL05BDoLdszNUV4Y0yLkHf177MnqGqilA113LIvx9aD0FtUopGXYfRGVvmtTOTouoaGJUc+K6qngvKxww==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+      '@jimp/plugin-blit': '>=0.3.5'
+      '@jimp/plugin-crop': '>=0.3.5'
+      '@jimp/plugin-resize': '>=0.3.5'
+
   '@jimp/plugin-scale@0.10.3':
     resolution: {integrity: sha512-5DXD7x7WVcX1gUgnlFXQa8F+Q3ThRYwJm+aesgrYvDOY+xzRoRSdQvhmdd4JEEue3lyX44DvBSgCIHPtGcEPaw==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+      '@jimp/plugin-resize': '>=0.3.5'
+
+  '@jimp/plugin-scale@0.6.8':
+    resolution: {integrity: sha512-GzIYWR/oCUK2jAwku23zt19V1ssaEU4pL0x2XsLNKuuJEU6DvEytJyTMXCE7OLG/MpDBQcQclJKHgiyQm5gIOQ==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
       '@jimp/plugin-resize': '>=0.3.5'
@@ -1442,8 +1567,18 @@ packages:
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/plugins@0.6.8':
+    resolution: {integrity: sha512-fMcTI72Vn/Lz6JftezTURmyP5ml/xGMe0Ljx2KRJ85IWyP33vDmGIUuutFiBEbh2+y7lRT+aTSmjs0QGa/xTmQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/png@0.10.3':
     resolution: {integrity: sha512-YKqk/dkl+nGZxSYIDQrqhmaP8tC3IK8H7dFPnnzFVvbhDnyYunqBZZO3SaZUKTichClRw8k/CjBhbc+hifSGWg==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
+  '@jimp/png@0.6.8':
+    resolution: {integrity: sha512-JHHg/BZ7KDtHQrcG+a7fztw45rdf7okL/YwkN4qU5FH7Fcrp41nX5QnRviDtD9hN+GaNC7kvjvcqRAxW25qjew==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
@@ -1452,13 +1587,26 @@ packages:
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/tiff@0.6.8':
+    resolution: {integrity: sha512-iWHbxd+0IKWdJyJ0HhoJCGYmtjPBOusz1z1HT/DnpePs/Lo3TO4d9ALXqYfUkyG74ZK5jULZ69KLtwuhuJz1bg==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/types@0.10.1':
     resolution: {integrity: sha512-PaPhpeHE41Yn6myvnHmrb1FNvn+XmF+EpizhP8JR3DmyveUPblrssM8qA5iMe+Q+wG3vJ02LHNgbfFCUYJr3zA==}
     peerDependencies:
       '@jimp/custom': '>=0.3.5'
 
+  '@jimp/types@0.6.4':
+    resolution: {integrity: sha512-/EMbipQDg5U6DnBAgcSiydlMBRYoKhnaK7MJRImeTzhDJ6xfgNOF7lYq66o0kmaezKdG/cIwZ1CLecn2y3D8SQ==}
+    peerDependencies:
+      '@jimp/custom': '>=0.3.5'
+
   '@jimp/utils@0.10.3':
     resolution: {integrity: sha512-VcSlQhkil4ReYmg1KkN+WqHyYfZ2XfZxDsKAHSfST1GEz/RQHxKZbX+KhFKtKflnL0F4e6DlNQj3vznMNXCR2w==}
+
+  '@jimp/utils@0.6.8':
+    resolution: {integrity: sha512-7RDfxQ2C/rarNG9iso5vmnKQbcvlQjBIlF/p7/uYj72WeZgVCB+5t1fFBKJSU4WhniHX4jUMijK+wYGE3Y3bGw==}
 
   '@jridgewell/gen-mapping@0.3.12':
     resolution: {integrity: sha512-OuLGC46TjB5BbN1dH8JULVVZY4WTdkF7tV9Ys6wLL1rubZnCMstOhNHueU5bLCrnRuDhKPDM4g6sw4Bel5Gzqg==}
@@ -2004,6 +2152,9 @@ packages:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
 
+  async-limiter@1.0.1:
+    resolution: {integrity: sha512-csOlWGAcRFJaI6m+F2WKdnMKr4HhdhFVBk0H/QbJFMCr+uO2kwohwXQPxw/9OCxp05r5ghVBFSyioixx3gfkNQ==}
+
   asynckit@0.4.0:
     resolution: {integrity: sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==}
 
@@ -2255,6 +2406,14 @@ packages:
     resolution: {integrity: sha512-XGpFGbMLHwSt74YLTKho7Ib242qi6O8MSX+sRokV4oz7iKXvQWGYZthjIhjRGMxjzVkAubBO512dKGYcefmX3Q==}
     engines: {node: '>=6.4.0'}
 
+  core-js@2.5.7:
+    resolution: {integrity: sha512-RszJCAxg/PP6uzXVXL6BsxSXx/B05oJAQ2vkJRjyjrEcNVycaqOmNb5OTxZPE3xa5gwZduqza6L9JOCenh/Ecw==}
+    deprecated: core-js@<3.23.3 is no longer maintained and not recommended for usage due to the number of issues. Because of the V8 engine whims, feature detection in old core-js versions could cause a slowdown up to 100x even if nothing is polyfilled. Some versions have web compatibility issues. Please, upgrade your dependencies to the actual version of core-js.
+
+  core-js@2.6.5:
+    resolution: {integrity: sha512-klh/kDpwX8hryYL14M9w/xei6vrv6sE8gTHDG7/T/+SEovB/G4ejwcfE/CBzO6Edsu+OETZMZ3wcX/EjUkrl5A==}
+    deprecated: core-js@<3.23.3 is no longer maintained and not recommended for usage due to the number of issues. Because of the V8 engine whims, feature detection in old core-js versions could cause a slowdown up to 100x even if nothing is polyfilled. Some versions have web compatibility issues. Please, upgrade your dependencies to the actual version of core-js.
+
   core-js@3.50.0:
     resolution: {integrity: sha512-BRWgOLKkFeCgRudR6zrs8p9XJZcE14grzKMMssoYrk6krtuEZ7MTKPIY5RzOnqsEKIR9kst7wNzphttraT+Yqw==}
 
@@ -2309,6 +2468,15 @@ packages:
 
   debug@2.6.9:
     resolution: {integrity: sha512-bC7ElrdJaJnPbAP+1EotYvqZsb3ecl5wi6Bfi6BJTUcNowp6cvspg0jXznRTKDjm/E7AdgFBVeAPVMNcKGsHMA==}
+    peerDependencies:
+      supports-color: '*'
+    peerDependenciesMeta:
+      supports-color:
+        optional: true
+
+  debug@4.1.1:
+    resolution: {integrity: sha512-pYAIzeRo8J6KPEaJ0VWOh5Pzkbw/RetuzehGM7QRRX5he4fPHx2rdKMB256ehJCkX+XRQm16eZLqLNS8RSZXZw==}
+    deprecated: Debug versions >=3.2.0 <3.2.7 || >=4 <4.3.1 have a low-severity ReDos regression when used in a Node.js environment. It is recommended you upgrade to 3.2.7 or 4.3.1. (https://github.com/visionmedia/debug/issues/797)
     peerDependencies:
       supports-color: '*'
     peerDependenciesMeta:
@@ -2966,6 +3134,9 @@ packages:
   jimp@0.10.1:
     resolution: {integrity: sha512-dRs9hdUXseS7y214GxZxeLiXNQZUXnjdzv9I5+FVWAnyK0bdIGgjUn5WLuNF4uAKkzIH3cFA24EbviOlBIpRDg==}
 
+  jimp@0.6.4:
+    resolution: {integrity: sha512-WQVMoNhkcq/fgthZOWeMdIguCVPg+t4PDFfSxvbNcrECwl8eq3/Ou2whcFWWjyW45m43yAJEY2UT7acDKl6uSQ==}
+
   jpeg-js@0.3.7:
     resolution: {integrity: sha512-9IXdWudL61npZjvLuVe/ktHiA41iE8qFyLB+4VDTblEsWBzeg8WQTlktdUK4CdncUqtUgUg0bbOmTE2bKBKaBQ==}
 
@@ -3155,11 +3326,22 @@ packages:
   minimatch@3.1.5:
     resolution: {integrity: sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w==}
 
+  minimist@0.0.8:
+    resolution: {integrity: sha512-miQKw5Hv4NS1Psg2517mV4e4dYNaO3++hjAvLOAzKqZ61rH8NS1SK+vbfBWZ5PY/Me/bEWhUwqMghEW5Fb9T7Q==}
+
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
 
+  miniprogram-automator@0.13.0:
+    resolution: {integrity: sha512-mPEwfG6ARWxUinPB3LVys05Oq8x4fBC8SbXWx3xiqc4Ec4w3tdqthFFVVndZ2tWQ25wmriPXQP/4n4PC20+7Pg==}
+
   mitt@3.0.1:
     resolution: {integrity: sha512-vKivATfr97l2/QBCYAkXYDbrIWPM2IIKEl7YPhjCvKlG3kE2gm+uBo6nEXK3M5/Ffh/FLpKExzOQ3JJoJGFKBw==}
+
+  mkdirp@0.5.1:
+    resolution: {integrity: sha512-SknJC52obPfGQPnjIkXbmA6+5H15E+fR+E4iR2oQ3zzCLbd7/ONua69R/Gw7AgkTLsRG+r5fzksYwWe1AgTyWA==}
+    deprecated: Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)
+    hasBin: true
 
   mkdirp@0.5.6:
     resolution: {integrity: sha512-FP+p8RB8OWpF3YZBCrP5gtADmtXApB5AMLn+vdyA+PyxCjrCs00mjyUozssO33cwDeT3wNGdLxJ5M//YqtHAJw==}
@@ -4091,6 +4273,17 @@ packages:
   write-file-atomic@3.0.0:
     resolution: {integrity: sha512-EIgkf60l2oWsffja2Sf2AL384dx328c0B+cIYPTQq5q2rOYuDV00/iPFBOUiDKKwKMOhkymH8AidPaRvzfxY+Q==}
 
+  ws@6.2.7:
+    resolution: {integrity: sha512-Zf1UJBlTF9DUHCi6LG990YXwa3modcX6VsSQbZPzdp45f5aqSVmzMFJL+SliIpb4M719yQGYIw5D3CKYEmmB3g==}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: ^5.0.2
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   ws@7.5.13:
     resolution: {integrity: sha512-rsKI6xDBFVf4r/x8XyChGK04QR/XHroxs/jUcoWvtEZM8TPU/X/uIY9B1CsSzYws9ZJb/6bbBu7dPhFW00CAoA==}
     engines: {node: '>=8.3.0'}
@@ -4816,6 +5009,11 @@ snapshots:
       '@babel/core': 7.29.7
       '@babel/helper-create-regexp-features-plugin': 7.29.7(@babel/core@7.29.7)
       '@babel/helper-plugin-utils': 7.29.7
+
+  '@babel/polyfill@7.12.1':
+    dependencies:
+      core-js: 2.6.5
+      regenerator-runtime: 0.13.11
 
   '@babel/preset-env@7.29.7(@babel/core@7.29.7)':
     dependencies:
@@ -5796,6 +5994,13 @@ snapshots:
       bmp-js: 0.1.0
       core-js: 3.50.0
 
+  '@jimp/bmp@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      bmp-js: 0.1.0
+      core-js: 2.5.7
+
   '@jimp/core@0.10.3':
     dependencies:
       '@babel/runtime': 7.29.7
@@ -5805,8 +6010,24 @@ snapshots:
       core-js: 3.50.0
       exif-parser: 0.1.12
       file-type: 9.0.0
-      load-bmfont: 1.4.2
+      load-bmfont: 1.4.2(debug@4.1.1)
       mkdirp: 0.5.6
+      phin: 2.9.3
+      pixelmatch: 4.0.2
+      tinycolor2: 1.6.0
+    transitivePeerDependencies:
+      - debug
+
+  '@jimp/core@0.6.8(debug@4.1.1)':
+    dependencies:
+      '@jimp/utils': 0.6.8
+      any-base: 1.1.0
+      buffer: 5.7.1
+      core-js: 2.5.7
+      exif-parser: 0.1.12
+      file-type: 9.0.0
+      load-bmfont: 1.4.2(debug@4.1.1)
+      mkdirp: 0.5.1
       phin: 2.9.3
       pixelmatch: 4.0.2
       tinycolor2: 1.6.0
@@ -5821,12 +6042,26 @@ snapshots:
     transitivePeerDependencies:
       - debug
 
+  '@jimp/custom@0.6.8(debug@4.1.1)':
+    dependencies:
+      '@jimp/core': 0.6.8(debug@4.1.1)
+      core-js: 2.5.7
+    transitivePeerDependencies:
+      - debug
+
   '@jimp/gif@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@jimp/custom': 0.10.3
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+      omggif: 1.0.10
+
+  '@jimp/gif@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
       omggif: 1.0.10
 
   '@jimp/jpeg@0.10.3(@jimp/custom@0.10.3)':
@@ -5837,6 +6072,13 @@ snapshots:
       core-js: 3.50.0
       jpeg-js: 0.3.7
 
+  '@jimp/jpeg@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+      jpeg-js: 0.3.7
+
   '@jimp/plugin-blit@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
@@ -5844,12 +6086,24 @@ snapshots:
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
 
+  '@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+
   '@jimp/plugin-blur@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@jimp/custom': 0.10.3
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-blur@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-circle@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
@@ -5866,6 +6120,13 @@ snapshots:
       core-js: 3.50.0
       tinycolor2: 1.6.0
 
+  '@jimp/plugin-color@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+      tinycolor2: 1.6.0
+
   '@jimp/plugin-contain@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-blit@0.10.3(@jimp/custom@0.10.3))(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3))(@jimp/plugin-scale@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3)))':
     dependencies:
       '@babel/runtime': 7.29.7
@@ -5875,6 +6136,15 @@ snapshots:
       '@jimp/plugin-scale': 0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3))
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-contain@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-scale@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugin-blit': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-resize': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-scale': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-cover@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-crop@0.10.3(@jimp/custom@0.10.3))(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3))(@jimp/plugin-scale@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3)))':
     dependencies:
@@ -5886,12 +6156,27 @@ snapshots:
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
 
+  '@jimp/plugin-cover@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-scale@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugin-crop': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-resize': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-scale': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+
   '@jimp/plugin-crop@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@jimp/custom': 0.10.3
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-displace@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
@@ -5900,12 +6185,24 @@ snapshots:
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
 
+  '@jimp/plugin-displace@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+
   '@jimp/plugin-dither@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@jimp/custom': 0.10.3
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-dither@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-fisheye@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
@@ -5922,12 +6219,25 @@ snapshots:
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
 
+  '@jimp/plugin-flip@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-rotate@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugin-rotate': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+
   '@jimp/plugin-gaussian@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@jimp/custom': 0.10.3
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-gaussian@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-invert@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
@@ -5936,12 +6246,24 @@ snapshots:
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
 
+  '@jimp/plugin-invert@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+
   '@jimp/plugin-mask@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@jimp/custom': 0.10.3
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-mask@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-normalize@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
@@ -5950,6 +6272,12 @@ snapshots:
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
 
+  '@jimp/plugin-normalize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+
   '@jimp/plugin-print@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-blit@0.10.3(@jimp/custom@0.10.3))':
     dependencies:
       '@babel/runtime': 7.29.7
@@ -5957,7 +6285,17 @@ snapshots:
       '@jimp/plugin-blit': 0.10.3(@jimp/custom@0.10.3)
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
-      load-bmfont: 1.4.2
+      load-bmfont: 1.4.2(debug@4.1.1)
+    transitivePeerDependencies:
+      - debug
+
+  '@jimp/plugin-print@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(debug@4.1.1)':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugin-blit': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+      load-bmfont: 1.4.2(debug@4.1.1)
     transitivePeerDependencies:
       - debug
 
@@ -5967,6 +6305,12 @@ snapshots:
       '@jimp/custom': 0.10.3
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-rotate@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-blit@0.10.3(@jimp/custom@0.10.3))(@jimp/plugin-crop@0.10.3(@jimp/custom@0.10.3))(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3))':
     dependencies:
@@ -5978,6 +6322,15 @@ snapshots:
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
 
+  '@jimp/plugin-rotate@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugin-blit': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-crop': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-resize': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+
   '@jimp/plugin-scale@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3))':
     dependencies:
       '@babel/runtime': 7.29.7
@@ -5985,6 +6338,13 @@ snapshots:
       '@jimp/plugin-resize': 0.10.3(@jimp/custom@0.10.3)
       '@jimp/utils': 0.10.3
       core-js: 3.50.0
+
+  '@jimp/plugin-scale@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugin-resize': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
 
   '@jimp/plugin-shadow@0.10.3(@jimp/custom@0.10.3)(@jimp/plugin-blur@0.10.3(@jimp/custom@0.10.3))(@jimp/plugin-resize@0.10.3(@jimp/custom@0.10.3))':
     dependencies:
@@ -6034,6 +6394,31 @@ snapshots:
     transitivePeerDependencies:
       - debug
 
+  '@jimp/plugins@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(debug@4.1.1)':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugin-blit': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-blur': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-color': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-contain': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-scale@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))))
+      '@jimp/plugin-cover': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-scale@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))))
+      '@jimp/plugin-crop': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-displace': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-dither': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-flip': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-rotate@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))))
+      '@jimp/plugin-gaussian': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-invert': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-mask': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-normalize': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-print': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(debug@4.1.1)
+      '@jimp/plugin-resize': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/plugin-rotate': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-blit@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-crop@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))
+      '@jimp/plugin-scale': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(@jimp/plugin-resize@0.6.8(@jimp/custom@0.6.8(debug@4.1.1)))
+      core-js: 2.5.7
+      timm: 1.7.1
+    transitivePeerDependencies:
+      - debug
+
   '@jimp/png@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
@@ -6042,11 +6427,24 @@ snapshots:
       core-js: 3.50.0
       pngjs: 3.4.0
 
+  '@jimp/png@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/utils': 0.6.8
+      core-js: 2.5.7
+      pngjs: 3.4.0
+
   '@jimp/tiff@0.10.3(@jimp/custom@0.10.3)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@jimp/custom': 0.10.3
       core-js: 3.50.0
+      utif: 2.0.1
+
+  '@jimp/tiff@0.6.8(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      core-js: 2.5.7
       utif: 2.0.1
 
   '@jimp/types@0.10.1(@jimp/custom@0.10.3)':
@@ -6061,11 +6459,26 @@ snapshots:
       core-js: 3.50.0
       timm: 1.7.1
 
+  '@jimp/types@0.6.4(@jimp/custom@0.6.8(debug@4.1.1))':
+    dependencies:
+      '@jimp/bmp': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/gif': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/jpeg': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/png': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      '@jimp/tiff': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))
+      core-js: 2.5.7
+      timm: 1.7.1
+
   '@jimp/utils@0.10.3':
     dependencies:
       '@babel/runtime': 7.29.7
       core-js: 3.50.0
       regenerator-runtime: 0.13.11
+
+  '@jimp/utils@0.6.8':
+    dependencies:
+      core-js: 2.5.7
 
   '@jridgewell/gen-mapping@0.3.12':
     dependencies:
@@ -6600,6 +7013,8 @@ snapshots:
 
   assertion-error@2.0.1: {}
 
+  async-limiter@1.0.1: {}
+
   asynckit@0.4.0: {}
 
   autoprefixer@10.6.1(postcss@8.5.28):
@@ -6783,9 +7198,9 @@ snapshots:
 
   caniuse-lite@1.0.30001814: {}
 
-  centra@2.7.0:
+  centra@2.7.0(debug@4.1.1):
     dependencies:
-      follow-redirects: 1.16.1
+      follow-redirects: 1.16.1(debug@4.1.1)
     transitivePeerDependencies:
       - debug
 
@@ -6878,6 +7293,10 @@ snapshots:
     dependencies:
       browserslist: 4.29.3
 
+  core-js@2.5.7: {}
+
+  core-js@2.6.5: {}
+
   core-js@3.50.0: {}
 
   cross-env@7.0.3:
@@ -6923,6 +7342,10 @@ snapshots:
   debug@2.6.9:
     dependencies:
       ms: 2.0.0
+
+  debug@4.1.1:
+    dependencies:
+      ms: 2.1.3
 
   debug@4.4.3:
     dependencies:
@@ -7221,7 +7644,9 @@ snapshots:
       locate-path: 5.0.0
       path-exists: 4.0.0
 
-  follow-redirects@1.16.1: {}
+  follow-redirects@1.16.1(debug@4.1.1):
+    optionalDependencies:
+      debug: 4.1.1
 
   form-data@3.0.5:
     dependencies:
@@ -7859,6 +8284,16 @@ snapshots:
     transitivePeerDependencies:
       - debug
 
+  jimp@0.6.4(debug@4.1.1):
+    dependencies:
+      '@babel/polyfill': 7.12.1
+      '@jimp/custom': 0.6.8(debug@4.1.1)
+      '@jimp/plugins': 0.6.8(@jimp/custom@0.6.8(debug@4.1.1))(debug@4.1.1)
+      '@jimp/types': 0.6.4(@jimp/custom@0.6.8(debug@4.1.1))
+      core-js: 2.5.7
+    transitivePeerDependencies:
+      - debug
+
   jpeg-js@0.3.7: {}
 
   js-tokens@4.0.0: {}
@@ -7930,14 +8365,14 @@ snapshots:
 
   lines-and-columns@2.0.4: {}
 
-  load-bmfont@1.4.2:
+  load-bmfont@1.4.2(debug@4.1.1):
     dependencies:
       buffer-equal: 0.0.1
       mime: 1.6.0
       parse-bmfont-ascii: 1.0.6
       parse-bmfont-binary: 1.0.6
       parse-bmfont-xml: 1.1.6
-      phin: 3.7.1
+      phin: 3.7.1(debug@4.1.1)
       xhr: 2.6.0
       xtend: 4.0.2
     transitivePeerDependencies:
@@ -8042,9 +8477,28 @@ snapshots:
     dependencies:
       brace-expansion: 1.1.21
 
+  minimist@0.0.8: {}
+
   minimist@1.2.8: {}
 
+  miniprogram-automator@0.13.0:
+    dependencies:
+      debug: 4.1.1
+      jimp: 0.6.4(debug@4.1.1)
+      licia: 1.49.0
+      qrcode-reader: 1.0.4
+      qrcode-terminal: 0.12.0
+      ws: 6.2.7
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+
   mitt@3.0.1: {}
+
+  mkdirp@0.5.1:
+    dependencies:
+      minimist: 0.0.8
 
   mkdirp@0.5.6:
     dependencies:
@@ -8165,9 +8619,9 @@ snapshots:
 
   phin@2.9.3: {}
 
-  phin@3.7.1:
+  phin@3.7.1(debug@4.1.1):
     dependencies:
-      centra: 2.7.0
+      centra: 2.7.0(debug@4.1.1)
     transitivePeerDependencies:
       - debug
 
@@ -8929,6 +9383,10 @@ snapshots:
       is-typedarray: 1.0.0
       signal-exit: 3.0.7
       typedarray-to-buffer: 3.1.5
+
+  ws@6.2.7:
+    dependencies:
+      async-limiter: 1.0.1
 
   ws@7.5.13: {}
 

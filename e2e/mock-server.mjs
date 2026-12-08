@@ -4,6 +4,7 @@
 import http from 'node:http';
 
 const PORT = Number(process.env.E2E_MOCK_PORT || 5199);
+const START = Date.now();
 
 const CODE_TO_ID = {
     dual: '101',
@@ -15,6 +16,7 @@ const CODE_TO_ID = {
     expired: '107',
     done: '108',
     urge: '109',
+    polling: '110',
 };
 const ID_TO_CODE = Object.fromEntries(Object.entries(CODE_TO_ID).map(([k, v]) => [v, k]));
 
@@ -160,7 +162,13 @@ function graphqlResponse(body) {
 
     if (query.includes('orderFulfillment')) {
         const id = String(vars.orderId || '101');
-        return { data: { orderFulfillment: snapshotFor(ID_TO_CODE[id] || 'dual') } };
+        const code = ID_TO_CODE[id] || 'dual';
+        // polling 场景给小程序轮询用：快照随时间推进，10s 后能观察到 ETA 变化
+        if (code === 'polling') {
+            const step = Math.min(8, Math.floor((Date.now() - START) / 4000));
+            return { data: { orderFulfillment: movedSnapshot('moving', step) } };
+        }
+        return { data: { orderFulfillment: snapshotFor(code) } };
     }
 
     if (query.includes('campusUrgeOrder')) {

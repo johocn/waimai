@@ -66,7 +66,7 @@
                     :class="{ 'rt__tl-item--done': s.done, 'rt__tl-item--active': s.active }"
                 >
                     <view class="rt__tl-dot"><text v-if="s.done || s.active">✓</text></view>
-                    <text class="rt__tl-label">{{ s.label }}</text>
+                    <text class="rt__tl-label">{{ s.labelKey ? t(s.labelKey) : s.label }}</text>
                 </view>
             </view>
 
@@ -84,10 +84,20 @@ import { onShow, onHide, onUnload } from '@dcloudio/uni-app';
 import { getOrderByCode } from '../../api/queries/order';
 import { fetchOrderRider, fetchOrderFulfillment, urgeOrder } from '../../api/mutations/campus';
 import { fetchStoreList } from '../../api/queries/waimai';
-import { isNoRiderFinal, isExceptionFinal } from '../../utils/timeline';
 import { isRelayWaiting } from '../../utils/relay';
 import { openFulfillmentStream } from '../../utils/fulfillment-stream';
 import type { FulfillmentSnapshotDto } from '../../utils/fulfillment-stream';
+import {
+    appendTrackPoint,
+    deriveCanUrge,
+    deriveEtaView,
+    deriveMapCenter,
+    deriveMapScale,
+    deriveSteps,
+    deriveTerminal,
+    formatDistance,
+    updatedAgo,
+} from '../../utils/rider-tracking-view';
 import { useLocaleStore } from '../../stores/locale';
 
 interface LatLng { lat: number; lng: number }
@@ -137,24 +147,7 @@ const matchingText = computed(() => {
     return relayWaiting.value ? t('relaying') : t('matching');
 });
 
-const terminal = computed(() => {
-    const snap = fulfillment.value;
-    if (snap) {
-        switch (snap.statusKey) {
-            case 'cancelled': return 'Cancelled';
-            case 'delivered': return 'Delivered';
-            case 'exception': return 'ExceptionPending';
-            case 'exception_done': return 'ExceptionDone';
-            case 'no_rider': return 'NoRider';
-            default: return '';
-        }
-    }
-    if (order.value?.state === 'Cancelled') return 'Cancelled';
-    if (status.value === 'delivered') return 'Delivered';
-    if (status.value === 'exception') return isExceptionFinal(cf.value.hallStatus ?? null) ? 'ExceptionDone' : 'ExceptionPending';
-    if (isNoRiderFinal(cf.value.hallStatus ?? null)) return 'NoRider';
-    return '';
-});
+const terminal = computed(() => deriveTerminal(fulfillment.value, order.value?.state, status.value, cf.value.hallStatus));
 
 const terminalText = computed(() => {
     switch (terminal.value) {
@@ -166,30 +159,14 @@ const terminalText = computed(() => {
     }
 });
 
-const mapScale = computed(() => {
-    const d = rider.value?.distanceMeters;
-    if (d == null) return 16;
-    if (d < 400) return 17;
-    if (d < 1200) return 16;
-    if (d < 3000) return 14;
-    return 12;
-});
+const mapScale = computed(() => deriveMapScale(rider.value?.distanceMeters));
 
 // 底部抽屉遮挡高度（px）：地图中心点需上移抽屉一半，保证两点都落在可视区
 const SHEET_COVER_PX = 220;
 
 // 同时有骑手与楼栋时取中点，并把中心向南偏移（视觉上整体上移），
 // H5 的 includePoints 仅按整屏 fitBounds，不考虑抽屉遮挡
-const center = computed<LatLng>(() => {
-    const loc = location.value;
-    const dest = destination.value;
-    let mid: LatLng;
-    if (loc && dest) mid = { lat: (loc.lat + dest.lat) / 2, lng: (loc.lng + dest.lng) / 2 };
-    else mid = loc ?? dest ?? { lat: 0, lng: 0 };
-    const mpp = (156543.03392 * Math.cos((mid.lat * Math.PI) / 180)) / 2 ** mapScale.value;
-    const shiftLat = ((SHEET_COVER_PX / 2) * mpp) / 111320;
-    return { lat: mid.lat - shiftLat, lng: mid.lng };
-});
+const center = computed<LatLng>(() => deriveMapCenter(location.value, destination.value, mapScale.value, SHEET_COVER_PX));
 
 // 关闭跟随后锁定视野，避免每次轮询把用户拖动后的地图拽回
 const locked = ref<{ center: LatLng; scale: number } | null>(null);
@@ -197,44 +174,37 @@ const mapCenter = computed<LatLng>(() => (locked.value ? locked.value.center : c
 const mapScaleView = computed(() => (locked.value ? locked.value.scale : mapScale.value));
 
 const etaText = computed(() => {
-    const snap = fulfillment.value;
-    if (snap) {
-        if (snap.flags.isTerminal) return terminalText.value || snap.statusText;
-        if (snap.flags.isDelayed && snap.eta.overdueMinutes > 0) {
-            return t('etaOverdue').replace('{n}', String(snap.eta.overdueMinutes));
-        }
-        if (snap.eta.source === 'rider' || snap.eta.source === 'promised') {
-            const m = snap.eta.minutes;
-            if (m <= 0) return t('etaSoon');
-            return t('etaMinutes').replace('{n}', String(m));
-        }
+    const view = deriveEtaView({
+        snapshot: fulfillment.value,
+        terminal: terminal.value,
+        relayWaiting: relayWaiting.value,
+        riderEtaMinutes: rider.value?.etaMinutes,
+        hasRider: !!rider.value,
+    });
+    switch (view.kind) {
+        case 'terminal': return terminalText.value || fulfillment.value?.statusText || t('matching');
+        case 'overdue': return t('etaOverdue').replace('{n}', String(view.minutes));
+        case 'minutes': return t('etaMinutes').replace('{n}', String(view.minutes));
+        case 'soon': return t('etaSoon');
+        case 'relay': return t('etaRelay');
+        case 'waiting': return t('etaWaiting');
+        default: return t('matching');
     }
-    if (terminal.value) return terminalText.value || t('matching');
-    if (relayWaiting.value) return t('etaRelay');
-    const eta = rider.value?.etaMinutes;
-    if (eta == null) return rider.value ? t('etaWaiting') : t('matching');
-    return eta === 0 ? t('etaSoon') : t('etaMinutes').replace('{n}', String(eta));
 });
 
 const distanceText = computed(() => {
     const d = rider.value?.distanceMeters;
-    if (d == null) return '';
-    const txt = d < 1000 ? `${d} m` : `${(d / 1000).toFixed(1)} km`;
-    return t('distance').replace('{n}', txt);
+    return d == null ? '' : t('distance').replace('{n}', formatDistance(d));
 });
 
 const updatedText = computed(() => {
-    if (!lastAt.value) return '';
-    const sec = Math.max(0, Math.floor((now.value - lastAt.value) / 1000));
-    return sec < 5 ? t('updatedJustNow') : t('updatedSecondsAgo').replace('{n}', String(sec));
+    const ago = updatedAgo(now.value, lastAt.value);
+    if (!ago) return '';
+    return ago.just ? t('updatedJustNow') : t('updatedSecondsAgo').replace('{n}', String(ago.seconds));
 });
 
 const urged = computed(() => !!cf.value.urged);
-const canUrge = computed(() => {
-    if (fulfillment.value) return !!fulfillment.value.flags.canUrge;
-    if (terminal.value) return false;
-    return ['assigned', 'in_progress'].includes(status.value);
-});
+const canUrge = computed(() => deriveCanUrge(fulfillment.value, terminal.value, status.value));
 
 const markers = computed(() => {
     const arr: any[] = [];
@@ -299,55 +269,10 @@ const polylines = computed(() => {
     return arr;
 });
 
-/** 后端节点 key → C 端 i18n 文案（未知 key 直接用后端 label） */
-const STEP_LABEL_KEY: Record<string, string> = {
-    placed: 'stepPlaced',
-    paid: 'stepPaid',
-    merchant_accept: 'stepMerchant',
-    leg1_arrive: 'stepLeg1',
-    handover: 'stepHandover',
-    rider_assign: 'timelineAssigned',
-    rider_pickup: 'timelinePicked',
-    delivering: 'timelineDelivering',
-    delivered: 'timelineDelivered',
-};
-
-const steps = computed(() => {
-    const snap = fulfillment.value;
-    if (snap?.timeline?.length) {
-        return snap.timeline.map(n => {
-            const key = STEP_LABEL_KEY[n.key];
-            return { key: n.key, label: key ? t(key) : n.label, done: n.done, active: n.active };
-        });
-    }
-    const s = status.value;
-    const picked = s === 'in_progress' || s === 'delivered';
-    const delivered = s === 'delivered';
-    return [
-        { key: 'assigned', label: t('timelineAssigned'), done: !!s, active: s === 'assigned' },
-        { key: 'picked', label: t('timelinePicked'), done: picked, active: false },
-        { key: 'delivering', label: t('timelineDelivering'), done: delivered, active: s === 'in_progress' },
-        { key: 'delivered', label: t('timelineDelivered'), done: delivered, active: false },
-    ];
-});
-
-/** 球面直线距离（米）：用于轨迹去抖（>8m 才记录）与跟随缩放阈值 */
-function meters(a: LatLng, b: LatLng): number {
-    const R = 6371000;
-    const rad = (d: number) => (d * Math.PI) / 180;
-    const dLat = rad(b.lat - a.lat);
-    const dLng = rad(b.lng - a.lng);
-    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-    return 2 * R * Math.asin(Math.sqrt(h));
-}
+const steps = computed(() => deriveSteps(fulfillment.value, status.value));
 
 function pushTrackPoint(loc: LatLng) {
-    const last = track.value[track.value.length - 1];
-    const p = { latitude: loc.lat, longitude: loc.lng };
-    if (!last || meters({ lat: last.latitude, lng: last.longitude }, loc) > 8) {
-        track.value.push(p);
-        if (track.value.length > 60) track.value.shift();
-    }
+    appendTrackPoint(track.value, loc);
 }
 
 function applyRider(r: any) {
@@ -508,6 +433,24 @@ async function callStore() {
         uni.showToast({ title: locale.t('orderDetail.phoneFail'), icon: 'none' });
     }
 }
+
+// #ifdef H5
+// E2E 只读调试快照：仅 dev 构建且显式打开 __E2E__ 时暴露，生产包不生效
+if (import.meta.env.DEV && (window as any).__E2E__) {
+    (window as any).__trackState = () => ({
+        center: mapCenter.value,
+        scale: mapScaleView.value,
+        markers: markers.value.length,
+        polylines: polylines.value.length,
+        track: track.value.length,
+        follow: follow.value,
+        eta: etaText.value,
+        statusKey: fulfillment.value?.statusKey ?? '',
+        terminal: terminal.value,
+        streamOpen: !!closeStream,
+    });
+}
+// #endif
 
 onShow(async () => {
     if (!loaded) {

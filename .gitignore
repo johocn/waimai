@@ -33,6 +33,10 @@ Thumbs.db
 *.log
 npm-debug.log*
 
+# E2E 运行产物（截图文基线保留在 e2e/specs 同级的 __screenshots__ 中）
+test-results/
+playwright-report/
+
 # uni-app
 unpackage/
 

@@ -53,4 +53,19 @@ test.describe('SSE 实时链路（Mock 分帧）', () => {
         await tracking.page.waitForTimeout(1500);
         expect(count()).toBe(1);
     });
+
+    test('SSE 连续失败后自动降级为轮询', async ({ tracking }) => {
+        let polls = 0;
+        tracking.page.on('request', (req) => {
+            if (req.url().includes('/shop-api') && (req.postData() || '').includes('orderFulfillment')) {
+                polls += 1;
+            }
+        });
+        await tracking.page.route('**/fulfillment/stream**', (route) => route.abort());
+
+        await tracking.open('dual');
+        // 首帧 1 次；两次失败后退避 1s+2s，再等一次 10s 轮询
+        await expect.poll(() => polls, { timeout: 25_000 }).toBeGreaterThanOrEqual(2);
+        expect((await tracking.state())?.markers).toBe(2);
+    });
 });

@@ -666,12 +666,12 @@ onShow(async () => {
     buildingMap.value = await fetchBuildingMap().catch(() => ({}));
     await refresh();
     timer = setInterval(refresh, 8000);   // spec §6.2 任务页 8s 轮询
-    // plan 2.2 位置上报：配送中每 10s 上报经纬度（gcj02），多任务逐单上报同一位置，失败静默
+    // plan 2.2 位置上报：配送中每 5s 上报经纬度（gcj02），多任务逐单上报同一位置，失败静默
     reportLocation();
-    locTimer = setInterval(reportLocation, 10000);
+    locTimer = setInterval(reportLocation, 5000);
 });
 // 与 rider-home 同款：onUnload（redirectTo/navigateBack 离开）与 onHide 都要清定时器，
-// onShow 先 stopTimers 防叠加，否则 8s 轮询与 10s 定位上报会在页面销毁后持续泄漏。
+// onShow 先 stopTimers 防叠加，否则 8s 轮询与 5s 定位上报会在页面销毁后持续泄漏。
 function stopTimers() { clearInterval(timer); clearInterval(locTimer); timer = null; locTimer = null; }
 onHide(stopTimers);
 onUnload(stopTimers);

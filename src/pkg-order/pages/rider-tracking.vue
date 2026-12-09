@@ -116,10 +116,15 @@ const follow = ref(true);
 const collapsed = ref(false);
 const now = ref(Date.now());
 const track = ref<TrackPoint[]>([]);
+/** 地图展示用的骑手位置：在两次上报之间做插值，避免 5~10s 一跳 */
+const riderDisplay = ref<LatLng | null>(null);
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
+let animTimer: ReturnType<typeof setInterval> | null = null;
 let closeStream: (() => void) | null = null;
+/** SSE 连续失败次数：达到阈值后降级轮询 */
+let streamFails = 0;
 /** 跟踪会话令牌：避免页面重入后旧流/旧请求回写 */
 let trackingToken = 0;
 let loaded = false;
@@ -138,7 +143,7 @@ const destination = computed<any>(() => rider.value?.destination ?? null);
 const status = computed(() => rider.value?.deliveryStatus ?? cf.value.deliveryStatus ?? '');
 /** P1-5 接力中：第一段货已到校园交接点、第二段骑手尚未指派（展示「接力中」而非「匹配骑手」） */
 const relayWaiting = computed(() => isRelayWaiting(cf.value, !!rider.value, !!terminal.value));
-const hasMapPoint = computed(() => !!(location.value || destination.value));
+const hasMapPoint = computed(() => !!(riderDisplay.value || destination.value));
 
 /** 无骑手时的状态文案：优先用后端统一投影，兜底原「匹配/接力」文案 */
 const matchingText = computed(() => {
@@ -166,7 +171,7 @@ const SHEET_COVER_PX = 220;
 
 // 同时有骑手与楼栋时取中点，并把中心向南偏移（视觉上整体上移），
 // H5 的 includePoints 仅按整屏 fitBounds，不考虑抽屉遮挡
-const center = computed<LatLng>(() => deriveMapCenter(location.value, destination.value, mapScale.value, SHEET_COVER_PX));
+const center = computed<LatLng>(() => deriveMapCenter(riderDisplay.value, destination.value, mapScale.value, SHEET_COVER_PX));
 
 // 关闭跟随后锁定视野，避免每次轮询把用户拖动后的地图拽回
 const locked = ref<{ center: LatLng; scale: number } | null>(null);
@@ -208,11 +213,11 @@ const canUrge = computed(() => deriveCanUrge(fulfillment.value, terminal.value, 
 
 const markers = computed(() => {
     const arr: any[] = [];
-    if (location.value) {
+    if (riderDisplay.value) {
         arr.push({
             id: 1,
-            latitude: location.value.lat,
-            longitude: location.value.lng,
+            latitude: riderDisplay.value.lat,
+            longitude: riderDisplay.value.lng,
             iconPath: '/static/map/rider.png',
             width: 28,
             height: 28,
@@ -253,11 +258,11 @@ const polylines = computed(() => {
     if (track.value.length >= 2) {
         arr.push({ id: 1, points: track.value, color: '#FF6600', width: 6, arrowLine: false });
     }
-    if (location.value && destination.value) {
+    if (riderDisplay.value && destination.value) {
         arr.push({
             id: 2,
             points: [
-                { latitude: location.value.lat, longitude: location.value.lng },
+                { latitude: riderDisplay.value.lat, longitude: riderDisplay.value.lng },
                 { latitude: destination.value.lat, longitude: destination.value.lng },
             ],
             color: '#FF6600AA',
@@ -275,12 +280,45 @@ function pushTrackPoint(loc: LatLng) {
     appendTrackPoint(track.value, loc);
 }
 
+function stopRiderAnim() {
+    if (animTimer) {
+        clearInterval(animTimer);
+        animTimer = null;
+    }
+}
+
+/** 5s 线性插值到新坐标；新坐标到达时从当前显示位置继续，避免回跳 */
+function animateRiderTo(target: LatLng) {
+    const from = riderDisplay.value;
+    if (!from) {
+        riderDisplay.value = { ...target };
+        return;
+    }
+    const dLat = target.lat - from.lat;
+    const dLng = target.lng - from.lng;
+    if (Math.abs(dLat) < 1e-6 && Math.abs(dLng) < 1e-6) return;
+    stopRiderAnim();
+    const start = Date.now();
+    const dur = 5000;
+    animTimer = setInterval(() => {
+        const p = Math.min(1, (Date.now() - start) / dur);
+        riderDisplay.value = { lat: from.lat + dLat * p, lng: from.lng + dLng * p };
+        if (p >= 1) stopRiderAnim();
+    }, 250);
+}
+
 function applyRider(r: any) {
     rider.value = r;
     failed.value = false;
     lastAt.value = Date.now();
     const loc = r?.location;
-    if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) pushTrackPoint(loc);
+    if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) {
+        pushTrackPoint(loc);
+        animateRiderTo({ lat: Number(loc.lat), lng: Number(loc.lng) });
+    } else {
+        stopRiderAnim();
+        riderDisplay.value = null;
+    }
 }
 
 async function loadOrder() {
@@ -310,9 +348,16 @@ function applySnapshot(snap: FulfillmentSnapshotDto) {
     fulfillment.value = snap;
     failed.value = false;
     lastAt.value = Date.now();
+    streamFails = 0;
     rider.value = snap.rider ?? null;
     const loc = snap.rider?.location;
-    if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) pushTrackPoint(loc);
+    if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) {
+        pushTrackPoint(loc);
+        animateRiderTo({ lat: Number(loc.lat), lng: Number(loc.lng) });
+    } else {
+        stopRiderAnim();
+        riderDisplay.value = null;
+    }
 }
 
 async function loadSnapshot(): Promise<FulfillmentSnapshotDto | null> {
@@ -354,6 +399,7 @@ async function startTracking() {
     stopStream();
     if (!orderId.value) return;
     const my = ++trackingToken;
+    streamFails = 0;
     tick = setInterval(() => { now.value = Date.now(); }, 1000);
 
     const snap = await loadSnapshot();
@@ -365,17 +411,38 @@ async function startTracking() {
 
     closeStream = openFulfillmentStream({
         orderId: orderId.value,
-        onSnapshot: (s) => { if (my === trackingToken) applySnapshot(s); },
+        onSnapshot: (s) => {
+            if (my !== trackingToken) return;
+            streamFails = 0;
+            applySnapshot(s);
+        },
         onDone: () => { if (my === trackingToken) { stopStream(); stopPolling(); } },
-        onError: () => { if (my === trackingToken) failed.value = true; },
+        onError: (e) => {
+            if (my !== trackingToken) return;
+            failed.value = true;
+            // 会话失效不降级，交由登录态处理
+            const msg = String((e as any)?.message ?? e ?? '');
+            if (msg.includes('401') || msg.includes('403')) return;
+            streamFails += 1;
+            if (streamFails >= 2) {
+                stopStream();
+                startFallbackPolling();
+            }
+        },
     });
-    // 小程序/App 不支持流式读取：保持原 10s 轮询
-    if (!closeStream) timer = setInterval(poll, 10000);
+    // 小程序/App 不支持流式读取：保持 10s 轮询
+    if (!closeStream) startFallbackPolling();
+}
+
+/** SSE 被代理阻断/连续失败时自动降级为 10s 轮询，避免页面停在“更新失败” */
+function startFallbackPolling() {
+    if (!timer) timer = setInterval(poll, 10000);
 }
 
 function stopPolling() {
     if (timer) { clearInterval(timer); timer = null; }
     if (tick) { clearInterval(tick); tick = null; }
+    stopRiderAnim();
 }
 
 function toggleFollow() {

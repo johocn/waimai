@@ -7,6 +7,7 @@
     "scripts": {
         "dev:h5": "uni",
         "build:h5": "uni build",
+        "build:h5:lindabang": "uni build --mode lindabang",
         "build:mp-weixin": "uni build -p mp-weixin",
         "deploy:h5": "node scripts/deploy-h5.mjs",
         "test": "vitest run",

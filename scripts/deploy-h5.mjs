@@ -1,4 +1,7 @@
-// 唯一部署入口：校园外卖 H5 → www.yourbao.cn/waimai/（nginx location /waimai/）。
+// 唯一部署入口：校园外卖 H5 → 目标站点 /waimai/
+//   node scripts/deploy-h5.mjs --site lindabang   # www.lindabang.cn（da 服务器）
+//   node scripts/deploy-h5.mjs                    # www.yourbao.cn（joho 服务器）
+// 两个站点渠道 token 不同，构建命令必须匹配（见 SITES）。
 //
 // 为什么必须走这里：2026-11-08 曾把本产物手工解包到 h.joho.cn 站点根，
 // 覆盖了星枢统一关系中心（TAdmin），导致 www.youshop.cn 的 SSO 登录白屏。
@@ -19,18 +22,46 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUILD = path.join(ROOT, "dist", "build", "h5");
-const HOST = process.env.DEPLOY_HOST || "joho";
-const TARGET = "/opt/1panel/apps/openresty/openresty/www/sites/e.joho.cn/yourbao/waimai";
 const APP_ID = "__UNI__WAIMAI"; // 必须与 waimai/src/manifest.json 一致
-const TITLE = "拾光达";
-const SITE_OWNER = `站点归属：waimai（校园外卖 H5，nginx location /waimai/）
-禁止把本产物部署到 h.joho.cn 站点根（那里是 TAdmin/星枢统一关系中心）
-此文件由 waimai/scripts/deploy-h5.mjs 管理
-`;
+const SITE_OWNER_TAG = "waimai（校园外卖 H5，nginx location /waimai/）";
 
-const args = new Set(process.argv.slice(2));
-const skipBuild = args.has("--skip-build");
-const dryRun = args.has("--dry-run");
+/** 可选站点：不同域名对应不同渠道 token，构建命令必须与站点匹配 */
+const SITES = {
+  yourbao: {
+    host: "joho",
+    target: "/opt/1panel/apps/openresty/openresty/www/sites/e.joho.cn/yourbao/waimai",
+    url: "https://www.yourbao.cn/waimai/",
+    buildCmd: "npm run build:h5",
+  },
+  lindabang: {
+    host: "da",
+    target: "/www/sites/www.lindabang.cn/index/waimai",
+    url: "https://www.lindabang.cn/waimai/",
+    buildCmd: "npm run build:h5:lindabang",
+  },
+};
+
+const args = process.argv.slice(2);
+const flagSet = new Set(args);
+const siteArg =
+  process.env.DEPLOY_SITE ||
+  (args.indexOf("--site") >= 0 ? args[args.indexOf("--site") + 1] : undefined) ||
+  (args.find((a) => a.startsWith("--site=")) || "").split("=")[1] ||
+  "yourbao";
+const site = SITES[siteArg];
+if (!site) {
+  fail(`未知站点：${siteArg}（可选：${Object.keys(SITES).join(" / ")}）`);
+}
+const HOST = process.env.DEPLOY_HOST || site.host;
+const TARGET = site.target;
+const SITE_URL = site.url;
+const SITE_ORIGIN = new URL(SITE_URL).origin;
+const skipBuild = flagSet.has("--skip-build");
+const dryRun = flagSet.has("--dry-run");
+const SITE_OWNER = `站点归属：${SITE_OWNER_TAG}
+禁止把本产物部署到站点根（那里是 TAdmin/星枢统一关系中心）
+此文件由 waimai/scripts/deploy-h5.mjs 管理（site=${siteArg}）
+`;
 
 function sh(cmd) {
   const r = spawnSync(cmd, { shell: true, stdio: "inherit", cwd: ROOT });
@@ -42,8 +73,8 @@ function fail(msg) {
 }
 
 if (!skipBuild) {
-  console.log("[deploy] 构建 waimai H5 …");
-  sh("npm run build:h5");
+  console.log(`[deploy] 构建 waimai H5（${siteArg}）…`);
+  sh(site.buildCmd);
 }
 if (!existsSync(path.join(BUILD, "index.html"))) fail(`未找到构建产物：${BUILD}`);
 
@@ -103,10 +134,10 @@ sudo chmod -R go-w "$TARGET"
 
 # 3) 自检：入口 200 / 入口 JS 200 / 标题
 ok=1
-code=$(curl -s -o /dev/null -w '%{http_code}' https://www.yourbao.cn/waimai/) || code=000
+code=$(curl -s -o /dev/null -w '%{http_code}' ${SITE_URL}) || code=000
 [ "$code" = "200" ] || ok=0
-JS=$(curl -fsS https://www.yourbao.cn/waimai/ | grep -o 'waimai/assets/index-[^"]*\\.js' | head -1)
-[ -n "$JS" ] && curl -fsS -o /dev/null "https://www.yourbao.cn/$JS" || ok=0
+JS=$(curl -fsS ${SITE_URL} | grep -o 'waimai/assets/index-[^"]*\\.js' | head -1)
+[ -n "$JS" ] && curl -fsS -o /dev/null "${SITE_ORIGIN}/$JS" || ok=0
 if [ "$ok" != "1" ]; then
   echo "[deploy] ✗ 自检失败，自动回滚"
   sudo rm -rf "$TARGET"

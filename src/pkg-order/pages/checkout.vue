@@ -25,9 +25,31 @@
         <text class="campus-empty__hint">{{ $t('checkout.chooseOtherHint') }}</text>
       </view>
       <template v-else>
-        <view class="campus-default" v-if="defaultAddressSummary" @click="scrollToZones">
-          <text class="campus-default__txt">{{ $t('checkout.defaultAddr').replace('{t}', defaultAddressSummary) }}</text>
-          <text class="campus-default__chg">{{ $t('checkout.change') }}</text>
+        <!-- 收货地址卡片：展示地址簿里的校园地址（联系人/电话/分区·楼栋·门牌），可更换或新增；
+             未选地址时内联填写联系人/电话/门牌，避免骑手拿不到联系方式与房间号 -->
+        <view class="campus-addr">
+          <template v-if="campusAddress">
+            <view class="campus-addr__head">
+              <text class="campus-addr__name">{{ campusAddress.fullName }}</text>
+              <text class="campus-addr__phone">{{ campusAddress.phoneNumber }}</text>
+              <text v-if="campusAddress.defaultShippingAddress" class="campus-addr__tag">{{ $t('checkout.defaultTag') }}</text>
+              <text v-if="campusPickSourceText" class="campus-addr__tag campus-addr__tag--hint">{{ campusPickSourceText }}</text>
+              <text class="campus-addr__chg" @click="openCampusPicker">{{ $t('checkout.changeAddr') }}</text>
+            </view>
+            <text class="campus-addr__detail">{{ campusAddressText }}</text>
+          </template>
+          <template v-else>
+            <view class="campus-addr__head">
+              <text class="campus-addr__name">{{ $t('checkout.addrTitle') }}</text>
+              <text class="campus-addr__chg" @click="goNewCampusAddress">{{ $t('checkout.addAddr') }}</text>
+            </view>
+            <view class="campus-addr__form">
+              <input v-model="contactName" :placeholder="$t('checkout.namePh')" class="input" />
+              <input v-model="contactPhone" :placeholder="$t('checkout.phonePh')" type="number" class="input" />
+              <input v-model="roomNo" :placeholder="$t('checkout.roomPh')" class="input" />
+            </view>
+            <text class="campus-addr__pick" @click="openCampusPicker">{{ $t('checkout.pickFromBook') }}</text>
+          </template>
         </view>
         <view class="campus-label">{{ $t('checkout.pickZone') }}</view>
         <view class="chip-row">
@@ -37,7 +59,7 @@
         </view>
         <view class="campus-label">{{ $t('checkout.pickBuilding') }}</view>
         <view class="chip-row">
-          <view v-for="b in buildings" :key="b.id" class="chip" :class="{ on: buildingId === b.id }" @click="buildingId = b.id">
+          <view v-for="b in buildings" :key="b.id" class="chip" :class="{ on: buildingId === b.id }" @click="pickBuilding(b)">
             {{ b.name }}<text v-if="b.detail" class="chip__sub"> {{ b.detail }}</text>
           </view>
           <view v-if="!buildings.length" class="campus-empty__hint">{{ $t('checkout.noBuildings') }}</view>
@@ -160,6 +182,43 @@
         </scroll-view>
         <view class="addr-modal__fab addr-modal__fab--save" @click="saveAddressForm">
           <text>{{ $t('checkout.save') }}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 校园地址簿弹层：选已有地址（分区+楼栋+门牌）、设默认、编辑、新增 -->
+    <view v-if="showCampusPicker" class="addr-modal-mask" @click.self="showCampusPicker = false">
+      <view class="addr-modal">
+        <view class="addr-modal__head">
+          <text class="addr-modal__title">{{ $t('checkout.pickerTitle') }}</text>
+          <text class="addr-modal__close" @click="showCampusPicker = false">✕</text>
+        </view>
+        <scroll-view class="addr-modal__list" scroll-y>
+          <view
+            v-for="a in campusAddressOptions"
+            :key="a.id"
+            class="addr-option"
+            :class="{ selected: campusAddress?.id === a.id }"
+            @click="chooseCampusAddress(a)"
+          >
+            <view class="addr-option__top">
+              <text class="addr-option__name">{{ a.fullName }}</text>
+              <text class="addr-option__phone">{{ a.phoneNumber }}</text>
+              <text v-if="a.defaultShippingAddress" class="addr-option__tag">{{ $t('checkout.defaultTag') }}</text>
+              <text v-if="addrLabel(a.id)" class="addr-option__label">{{ addrLabel(a.id) }}</text>
+            </view>
+            <text class="addr-option__detail">{{ a._text }}</text>
+            <view class="addr-option__actions">
+              <text class="addr-option__edit" @click.stop="editCampusAddress(a)">{{ $t('checkout.edit') }}</text>
+              <text v-if="!a.defaultShippingAddress" class="addr-option__default" @click.stop="setCampusDefault(a)">{{ $t('checkout.setDefaultTag') }}</text>
+            </view>
+          </view>
+          <view v-if="campusAddressOptions.length === 0" class="addr-modal__empty">
+            <text>{{ $t('checkout.noCampusAddr') }}</text>
+          </view>
+        </scroll-view>
+        <view class="addr-modal__fab" @click="goNewCampusAddress">
+          <text>{{ $t('checkout.addAddr') }}</text>
         </view>
       </view>
     </view>
@@ -472,7 +531,7 @@ import { fetchStoreList, fetchProductListForChannel } from '../../api/queries/wa
 import { addItemToOrderInChannel } from '../../api/mutations/cart';
 import { upsellGapFen, upsellPick, upsellPct, type UpsellItem } from '../../utils/upsell';
 import { filterCampusRoutes } from '../../utils/errand';
-import { pickDefaultCampusAddress, isValidCampusTarget, parseInvoiceTitles, type InvoiceTitle } from '../../utils/profile-mapping';
+import { parseInvoiceTitles, type InvoiceTitle } from '../../utils/profile-mapping';
 import { useAuthStore } from '../../stores/auth';
 import { checkAuth } from '../../composables/useAuthGuard';
 import { getCurrentPosition, distanceMeters } from '../../utils/geo';
@@ -564,6 +623,8 @@ onShow(() => {
   tasteProfile.value = fresh;
   tablewareCount.value = fresh.tableware;
   void ensureUpsellCatalog(currentChannelToken.value); // 凑单目录幂等拉取（第 33 轮）
+  // 从地址编辑页返回：重拉地址簿，新地址/改楼栋即时同步到收货卡片
+  if (zones.value.length) void refreshCampusAddresses();
 });
 
 function noteHas(t: string): boolean {
@@ -685,7 +746,14 @@ const feeTiers = ref<Array<{ minAmount: number; fee: number }>>([]); // 配送�
 const packingCfg = ref<{ enabled: boolean; mode: string; amount: number; cap: number | null; label: string | null }>
     ({ enabled: false, mode: 'perItem', amount: 0, cap: null, label: null });
 const promoText = ref('');                       // 店铺满减活动文案（promoText，解析「满X减Y」）
-const defaultAddressSummary = ref('');           // 默认校园地址摘要（Task 10，可点击改选）
+// 校园收货地址：地址簿里的校园地址（分区/楼栋/门牌）+ 未选地址时的内联联系人信息
+const campusAddress = ref<any>(null);            // 选中/智能带出的校园地址（含 zoneName/buildingName/room）
+const campusAddressOptions = ref<any[]>([]);     // 地址簿中属于当前店铺的校园地址
+const showCampusPicker = ref(false);
+const campusPickSource = ref<'' | 'locate' | 'local' | 'default'>(''); // 智能预选来源
+const contactName = ref('');
+const contactPhone = ref('');
+const roomNo = ref('');
 // 店铺标识（menu 透传 cid/shop）：下单成功后写「常买商品」，并按渠道隔离记录
 const storeMeta = ref<{ channelId?: string; storeName?: string; channelToken?: string; routes?: string }>({});
 
@@ -762,35 +830,138 @@ async function loadStoreRoutes() {
     } catch (e) { /* 拉取失败保留 URL 兜底 */ }
 }
 
-/** 默认校园地址预选（spec §3.3）：zone/building 命中当前店铺配置才生效，时段仍需手选；命中返回目标，未命中返回 null */
-async function applyDefaultAddress(): Promise<{ zoneId: string; buildingId: string } | null> {
-    try {
-        const cust: any = await getActiveCustomer();
-        const hit = pickDefaultCampusAddress(cust?.activeCustomer?.addresses || []);
-        if (!hit?.customFields?.zoneId || !hit.customFields.buildingId) return null;
-        const { zoneId: zid, buildingId: bid } = hit.customFields;
-        if (!isValidCampusTarget(zid as string, bid as string, zones.value, buildings.value)) {
-            if (zones.value.length && !zones.value.some((z) => String(z.id) === String(zid))) return null; // 跨店铺脏数据，静默忽略
-            const bds = await fetchBuildings(zid as string);
-            if (!isValidCampusTarget(zid as string, bid as string, zones.value, bds)) return null;
-        }
-        if (!zoneId.value) zoneId.value = zid as string;
-        if (!buildingId.value && zoneId.value === zid) buildingId.value = bid as string;
-        defaultAddressSummary.value = `${hit.fullName || ''} ${hit.phoneNumber || ''} · ${hit.streetLine1 || ''}`.trim();
-        return { zoneId: zid as string, buildingId: bid as string };
-    } catch (e) { console.error('默认地址预选失败', e); return null; }
+/** 地址簿里的校园地址 → 结算页可选项：只保留分区/楼栋属于当前店铺的地址，并解析楼栋名与门牌 */
+async function loadCampusAddressOptions(): Promise<any[]> {
+    const list = customerAddresses.value || [];
+    const zonesNow = zones.value.length ? zones.value : await fetchZones().catch(() => []);
+    if (!zones.value.length) zones.value = zonesNow;
+    const zoneIds = Array.from(new Set(list.map((a: any) => a?.customFields?.zoneId).filter(Boolean))) as string[];
+    const buildingLists = await Promise.all(
+        zoneIds.map((zid: string) => zonesNow.some((z: any) => String(z.id) === String(zid))
+            ? fetchBuildings(zid).catch(() => [] as any[])
+            : Promise.resolve([] as any[])),
+    );
+    const allBuildings: any[] = buildingLists.flat();
+    campusAddressOptions.value = list
+        .filter((a: any) => a?.customFields?.zoneId && a?.customFields?.buildingId)
+        .map((a: any) => {
+            const zone = zonesNow.find((z: any) => String(z.id) === String(a.customFields.zoneId));
+            const building = allBuildings.find((b: any) => String(b.id) === String(a.customFields.buildingId));
+            if (!zone || !building) return null; // 跨店铺/已下架楼栋不展示，避免选了送不到
+            const prefix = `${zone.name}${building.name}`;
+            const room = String(a.streetLine1 || '').replace(prefix, '').trim();
+            return {
+                id: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber,
+                defaultShippingAddress: !!a.defaultShippingAddress,
+                zoneId: String(zone.id), buildingId: String(building.id),
+                zoneName: zone.name, buildingName: building.name, room,
+                _streetLine1: a.streetLine1 || '',
+                _text: `${zone.name} ${building.name}${room ? ' ' + room : ''}`,
+            };
+        })
+        .filter(Boolean) as any[];
+    return campusAddressOptions.value;
 }
 
-function scrollToZones() { uni.showToast({ title: locale.t('checkout.repickHint'), icon: 'none' }); }
+const campusAddressText = computed(() => {
+    const a = campusAddress.value;
+    if (!a) return '';
+    return `${a.zoneName || ''} ${a.buildingName || ''}${a.room ? ' ' + a.room : ''}`.trim();
+});
+
+const campusPickSourceText = computed(() => {
+    if (!campusAddress.value) return '';
+    if (campusPickSource.value === 'locate') return locale.t('checkout.srcLocate');
+    if (campusPickSource.value === 'local') return locale.t('checkout.srcLocal');
+    if (campusPickSource.value === 'default') return locale.t('checkout.srcDefault');
+    return '';
+});
+
+/** 选中地址：同步分区/楼栋 chip 与联系人、电话、门牌 */
+async function chooseCampusAddress(a: any, source: '' | 'locate' | 'local' | 'default' = '') {
+    showCampusPicker.value = false;
+    campusAddress.value = a;
+    campusPickSource.value = source;
+    contactName.value = a.fullName || contactName.value;
+    contactPhone.value = a.phoneNumber || contactPhone.value;
+    roomNo.value = a.room || '';
+    if (String(zoneId.value) !== String(a.zoneId)) {
+        zoneId.value = a.zoneId;
+        try { buildings.value = await fetchBuildings(a.zoneId); } catch { buildings.value = []; }
+    }
+    buildingId.value = a.buildingId;
+    saveTargetOptions();
+}
+
+async function openCampusPicker() {
+    await loadCampusAddressOptions();
+    showCampusPicker.value = true;
+}
+
+/** 编辑/新增校园地址：跳地址簿编辑页（支持选分区楼栋、门牌、定位识别） */
+function editCampusAddress(a: any) {
+    showCampusPicker.value = false;
+    uni.setStorageSync('address_edit_options', {
+        addressId: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber,
+        zoneId: a.zoneId, buildingId: a.buildingId, room: a.room,
+        defaultShipping: a.defaultShippingAddress,
+    });
+    uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
+}
+
+function goNewCampusAddress() {
+    showCampusPicker.value = false;
+    uni.removeStorageSync('address_edit_options');
+    uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
+}
+
+async function setCampusDefault(a: any) {
+    try {
+        await updateCustomerAddress({
+            id: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber || '',
+            streetLine1: a._streetLine1 || a._text,
+            zoneId: a.zoneId, buildingId: a.buildingId, defaultShipping: true,
+        });
+        uni.showToast({ title: locale.t('checkout.setDefaultOk'), icon: 'success' });
+        await refreshCampusAddresses();
+    } catch (e: any) { uni.showToast({ title: e?.message || locale.t('checkout.opFail'), icon: 'none' }); }
+}
+
+/** 地址编辑页返回后重拉顾客地址：新增/改楼栋即时同步到卡片与可选项 */
+async function refreshCampusAddresses() {
+    try {
+        const cust: any = await getActiveCustomer();
+        customerAddresses.value = cust?.activeCustomer?.addresses || [];
+        const options = await loadCampusAddressOptions();
+        if (campusAddress.value) {
+            const same = options.find((o: any) => String(o.id) === String(campusAddress.value.id));
+            campusAddress.value = same || null;
+            if (same) roomNo.value = same.room;
+        }
+        return options;
+    } catch { return campusAddressOptions.value; }
+}
+
+/** 原「默认地址提示条」已升级为地址卡片：保留该函数兼容历史调用（不再使用） */
 
 async function chooseZone(z: any) {
     zoneId.value = z.id;
     buildingId.value = '';
+    // 手动改分区 → 退出「整条地址」模式，门牌与联系人保留让用户微调
+    campusAddress.value = null;
+    campusPickSource.value = '';
     try {
         buildings.value = await fetchBuildings(z.id);
         if (buildings.value.length) buildingId.value = buildings.value[0].id;
     } catch (e) { buildings.value = []; }
     saveTargetOptions();
+}
+
+/** 手动改楼栋：退出「整条地址」模式（原地址门牌不再适用），保留联系人/电话继续填写门牌 */
+function pickBuilding(b: any) {
+    buildingId.value = b.id;
+    campusAddress.value = null;
+    campusPickSource.value = '';
 }
 
 // ── 配送楼栋本地偏好（首页快捷切换用；zone/building 仍须属于当前店铺才生效） ──
@@ -862,24 +1033,37 @@ async function loadCampusData() {
     try {
         zones.value = await fetchZones();
         if (zones.value.length) {
-            // 预选优先级：定位就近楼栋 → 本地最近选的楼栋（命中本店配置）→ 默认校园地址 → 第一分区/首楼
+            // 智能预选：定位就近楼栋 → 本机最近使用 → 地址簿默认地址 → 第一分区首楼
+            await loadCampusAddressOptions();
             const nearest = await locateNearestCampusTarget();
             const local = readLocalJSON('delivery_target');
             const localZone = local?.zoneId
                 ? zones.value.find((z: any) => String(z.id) === String(local.zoneId))
                 : null;
-            const hit = nearest
-                ? nearest
-                : localZone
-                    ? { zoneId: String(local.zoneId), buildingId: String(local.buildingId ?? '') }
-                    : await applyDefaultAddress();
-            const target = nearest
-                ? zones.value.find((z: any) => String(z.id) === String(nearest.zoneId))
-                : (localZone || zones.value[0]);
+            // 命中地址簿里的同一楼栋地址时，直接用整条地址（带联系人与门牌）
+            const optionOf = (zid?: string, bid?: string) => campusAddressOptions.value.find(
+                (o: any) => String(o.zoneId) === String(zid) && String(o.buildingId) === String(bid));
+            const defaultOption = campusAddressOptions.value.find((o: any) => o.defaultShippingAddress);
+            const smart = nearest
+                ? { zoneId: nearest.zoneId, buildingId: nearest.buildingId, source: 'locate' as const }
+                : localZone && local?.buildingId
+                    ? { zoneId: String(local.zoneId), buildingId: String(local.buildingId), source: 'local' as const }
+                    : defaultOption
+                        ? { zoneId: defaultOption.zoneId, buildingId: defaultOption.buildingId, source: 'default' as const }
+                        : null;
+            const target = smart
+                ? zones.value.find((z: any) => String(z.id) === String(smart.zoneId))
+                : zones.value[0];
             if (target) await chooseZone(target);
-            if (hit && buildings.value.some((b: any) => String(b.id) === String(hit.buildingId))) {
-                buildingId.value = hit.buildingId; // chooseZone 默认选首楼，纠正回就近/偏好/默认地址楼栋
-                if (nearest) saveNearestTarget(nearest);
+            if (smart && buildings.value.some((b: any) => String(b.id) === String(smart.buildingId))) {
+                buildingId.value = smart.buildingId; // chooseZone 默认选首楼，纠正回就近/偏好/默认地址楼栋
+                const hit = optionOf(smart.zoneId, smart.buildingId);
+                if (hit) {
+                    await chooseCampusAddress(hit, smart.source);
+                } else {
+                    campusPickSource.value = smart.source;
+                }
+                if (smart.source === 'locate') saveNearestTarget({ zoneId: smart.zoneId, buildingId: smart.buildingId });
             }
             await sortBuildingsByDistance();
         }
@@ -889,8 +1073,19 @@ async function loadCampusData() {
 }
 
 async function saveCampusTarget(): Promise<boolean> {
-    if (!zoneId.value || !buildingId.value) {
+    let zone = zones.value.find((z: any) => String(z.id) === String(zoneId.value));
+    let building = buildings.value.find((b: any) => String(b.id) === String(buildingId.value));
+    if (!zone || !building) {
         ui.showToast(locale.t('checkout.buildingRequired'));
+        return false;
+    }
+    // 收货信息必填：缺联系人/电话/门牌骑手无法交付（历史单曾因未采集而这些字段为空）
+    if (!contactName.value.trim() || !contactPhone.value.trim()) {
+        ui.showToast(locale.t('checkout.contactRequired'));
+        return false;
+    }
+    if (!roomNo.value.trim()) {
+        ui.showToast(locale.t('checkout.roomRequired'));
         return false;
     }
     // 选了预约日期但没选具体时段 → 提示补全（或切回尽快送）
@@ -904,9 +1099,17 @@ async function saveCampusTarget(): Promise<boolean> {
         route: routeChoice.value,
         slotId: slotId.value ? Number(slotId.value) : undefined,
     });
+    // 校园单也写完整收货地址（分区 楼栋 + 门牌），骑手端/后台无需改造即可看到交付点
+    await setOrderShippingAddress({
+        fullName: contactName.value.trim(),
+        phoneNumber: contactPhone.value.trim(),
+        streetLine1: `${zone.name} ${building.name}`,
+        streetLine2: roomNo.value.trim(),
+        city: zone.name,
+        province: locale.t('checkout.campusProvince'),
+        countryCode: 'CN',
+    });
     // 落本地偏好：首页「当前配送楼栋」条与快捷切换复用
-    const zone = zones.value.find((z: any) => String(z.id) === String(zoneId.value));
-    const building = buildings.value.find((b: any) => String(b.id) === String(buildingId.value));
     uni.setStorageSync('delivery_target', JSON.stringify({
         zoneId: String(zoneId.value),
         zoneName: zone?.name ?? '',
@@ -1601,7 +1804,16 @@ onMounted(async () => {
     tablewareCount.value = tasteProfile.value.tableware;
     // Load saved addresses（发票抬头复用同一份 customFields，避免重复请求）
     let custFields: any = null;
-    try { const custRes: any = await getActiveCustomer(); customerAddresses.value = custRes.activeCustomer?.addresses || []; custFields = custRes.activeCustomer?.customFields; if (customerAddresses.value.length > 0) { selectedAddress.value = customerAddresses.value.find((a: any) => a.defaultShippingAddress) || customerAddresses.value[0]; } } catch (e) {}
+    try {
+        const custRes: any = await getActiveCustomer();
+        customerAddresses.value = custRes.activeCustomer?.addresses || [];
+        custFields = custRes.activeCustomer?.customFields;
+        if (customerAddresses.value.length > 0) { selectedAddress.value = customerAddresses.value.find((a: any) => a.defaultShippingAddress) || customerAddresses.value[0]; }
+        // 校园单联系人/电话预填：默认地址 → 顾客资料，避免每次手填
+        const firstAddr = customerAddresses.value.find((a: any) => a.defaultShippingAddress) || customerAddresses.value[0];
+        contactName.value = firstAddr?.fullName || `${custRes.activeCustomer?.firstName || ''}${custRes.activeCustomer?.lastName || ''}`.trim();
+        contactPhone.value = firstAddr?.phoneNumber || custRes.activeCustomer?.phoneNumber || '';
+    } catch (e) {}
     await loadInvoiceTitles(custFields);
     // 口味偏好云端优先（P3-1）：登录用户换设备后自动恢复本机偏好
     try {
@@ -1835,6 +2047,10 @@ async function submitOrder() {
         await setOrderCustomFields({
             note,
             tablewareCount: tablewareCount.value,
+            // 校园单：联系人/电话同时写订单自定义字段（骑手端、后台详情直接可读）
+            ...(activeTab.value === 'campus'
+                ? { contactName: contactName.value.trim(), contactPhone: contactPhone.value.trim() }
+                : {}),
             ...invoiceFields,
         });
         // Transition to ArrangingPayment
@@ -2011,7 +2227,18 @@ onLoad((q: any) => {
 .chip { padding: 12rpx 24rpx; font-size: 24rpx; border-radius: 999rpx; background: $bg-color; color: $text-color-secondary; border: 1rpx solid transparent; &.on { background: $brand-color-light; color: $brand-color; border-color: $brand-color; font-weight: 600; } &__sub { font-size: 22rpx; opacity: .8; } }
 .slot-schedule-hint { display: block; margin-top: 16rpx; padding: 12rpx 20rpx; font-size: 22rpx; color: $brand-color; background: $brand-color-light; border-radius: $radius-sm; }
 .route-row { display: flex; align-items: center; justify-content: space-between; margin-top: 20rpx; padding: 16rpx 20rpx; background: $brand-color-light; border-radius: $radius-sm; &__text { font-size: 24rpx; color: $brand-color; flex: 1; } &__switch { font-size: 24rpx; color: #fff; background: $brand-color; border-radius: 999rpx; padding: 4rpx 20rpx; } }
-.campus-default { display: flex; align-items: center; justify-content: space-between; background: $brand-soft; border-radius: $radius-md; padding: 16rpx 20rpx; margin-bottom: 16rpx; &__txt { font-size: 24rpx; color: #8a4b00; flex: 1; } &__chg { font-size: 24rpx; color: $brand-color; margin-left: 12rpx; } }
+.campus-addr {
+  background: $bg-color; border: 1rpx solid $border-color; border-radius: $radius-md; padding: 16rpx 20rpx; margin-bottom: 16rpx;
+  &__head { display: flex; align-items: center; flex-wrap: wrap; }
+  &__name { font-size: 28rpx; font-weight: 600; color: $text-color; margin-right: 12rpx; }
+  &__phone { font-size: 26rpx; color: $text-color-secondary; margin-right: 12rpx; }
+  &__tag { font-size: 20rpx; color: $brand-color; border: 1rpx solid $brand-color; border-radius: 6rpx; padding: 2rpx 10rpx; margin-right: 10rpx; }
+  &__tag--hint { color: #3b7ddd; border-color: #3b7ddd; }
+  &__chg { margin-left: auto; font-size: 24rpx; color: $brand-color; }
+  &__detail { display: block; margin-top: 8rpx; font-size: 24rpx; color: $text-color-secondary; }
+  &__form { margin-top: 12rpx; }
+  &__pick { display: inline-block; margin-top: 4rpx; font-size: 24rpx; color: $brand-color; }
+}
 // ===== 优惠券行 + 选券弹层（spec §3.3） =====
 .summary-row--coupon { cursor: pointer; }
 .coupon-val { color: #ff6600; }

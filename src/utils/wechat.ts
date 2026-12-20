@@ -24,8 +24,46 @@ export function isWechatBrowser(): boolean {
     try { return /MicroMessenger/i.test(navigator.userAgent); } catch { return false; }
 }
 
-/** 从当前渠道 zhao-sso provider 取 JS-SDK 签名（与 youshop.cn 同款接口，多域名共用同一公众号签名） */
+/**
+ * 同源签名端点：vendure wechat-auth-plugin 提供的公开只读接口，
+ * GET /wechat-auth/jssdk-signature?url=，返回 { appId, timestamp, nonceStr, signature }。
+ * 与 GraphQL 保持同一套环境变量：生产 VITE_API_URL 留空 = 同源。
+ */
+function signatureEndpoint(url: string): string {
+    let base = '';
+    try { base = (import.meta as any).env?.VITE_API_URL || ''; } catch { base = ''; }
+    return `${base}/wechat-auth/jssdk-signature?url=${encodeURIComponent(url)}`;
+}
+
+/**
+ * 直接问同源后端要签名（首选通路）。
+ * 之前只走渠道上的 zhao-sso provider，而生产渠道没有该 provider，
+ * 导致签名永远拿不到、微信内 getLocation 恒失败（2026-12 排查结论）。
+ */
+async function fetchSameOriginSignature(url: string): Promise<{ appId?: string; timestamp?: number; nonceStr?: string; signature?: string } | null> {
+    try {
+        const res = await fetch(signatureEndpoint(url), { method: 'GET', headers: { Accept: 'application/json' } });
+        if (!res.ok) {
+            console.warn('[wechat] same-origin signature http', res.status);
+            return null;
+        }
+        const data = await res.json();
+        if (!data?.signature) {
+            console.warn('[wechat] same-origin signature empty:', data);
+            return null;
+        }
+        return data;
+    } catch (e) {
+        console.warn('[wechat] same-origin signature failed:', e);
+        return null;
+    }
+}
+
+/** 取 JS-SDK 签名：同源后端优先，渠道 zhao-sso provider 作为兜底（历史通道） */
 async function fetchJssdkSignature(url: string): Promise<{ appId?: string; timestamp?: number; nonceStr?: string; signature?: string } | null> {
+    const direct = await fetchSameOriginSignature(url);
+    if (direct) return direct;
+
     const { useTenantStore } = await import('../stores/tenant');
     let tenant = useTenantStore();
     let provider = tenant.ssoProviders.find((p) => p.protocol === 'zhao-sso');
@@ -52,7 +90,7 @@ async function fetchJssdkSignature(url: string): Promise<{ appId?: string; times
     }
 }
 
-/** Initialize wx.config with zhao-sso signature */
+/** 用签名初始化 wx.config（同源后端签名优先，zhao-sso 兜底） */
 async function initWxConfig(): Promise<void> {
     const url = window.location.href.split('#')[0];
     const sig = await fetchJssdkSignature(url);
@@ -71,6 +109,8 @@ async function initWxConfig(): Promise<void> {
             'updateTimelineShareData',
             'onMenuShareAppMessage',
             'onMenuShareTimeline',
+            // 微信内定位：H5 的 navigator.geolocation 在微信里经常被拒/超时，优先走 JS-SDK
+            'getLocation',
         ],
         openTagList: [],
     });
@@ -91,5 +131,32 @@ export function ensureWxReady(): Promise<void> {
 /** Reset wx ready state (e.g. after SPA navigation with URL change) */
 export function resetWxReady() {
     wxReadyPromise = null;
+}
+
+/**
+ * 微信内获取当前定位（gcj02）。
+ * 微信浏览器的 navigator.geolocation 常因权限策略失败，JS-SDK 的 getLocation 才是可靠通路；
+ * 非微信环境、签名不可用、用户拒绝都返回 null，由调用方降级到浏览器定位/地图手动选点。
+ */
+export function getWxLocation(): Promise<{ lat: number; lng: number } | null> {
+    if (!isWechatBrowser()) return Promise.resolve(null);
+    return ensureWxReady()
+        .then(() => new Promise<{ lat: number; lng: number } | null>(resolve => {
+            try {
+                wx.getLocation({
+                    type: 'gcj02',
+                    success: (res: any) => {
+                        const lat = Number(res?.latitude);
+                        const lng = Number(res?.longitude);
+                        resolve(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null);
+                    },
+                    fail: () => resolve(null),
+                    cancel: () => resolve(null),
+                });
+            } catch {
+                resolve(null);
+            }
+        }))
+        .catch(() => null);
 }
 // #endif

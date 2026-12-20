@@ -74,6 +74,14 @@
                 <text v-if="urged" class="rt__urged">{{ $t('riderTracking.urged') }}</text>
                 <button v-else-if="canUrge" class="rt__urge-btn" @tap="onUrge">{{ $t('riderTracking.urge') }}</button>
             </view>
+
+            <!-- 一次性订阅：每订阅 1 次 = 微信里 1 条位置提醒，用完可再订阅 -->
+            <view class="rt__sub" v-if="!collapsed && canSubscribe">
+                <button class="rt__sub-btn" :disabled="subscribing" @tap="onSubscribe">
+                    {{ $t('riderTracking.subBtn') }}
+                </button>
+                <text class="rt__sub-hint">{{ $t('riderTracking.subHint') }}</text>
+            </view>
         </view>
     </view>
 </template>
@@ -83,6 +91,7 @@ import { ref, computed } from 'vue';
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app';
 import { getOrderByCode } from '../../api/queries/order';
 import { fetchOrderRider, fetchOrderFulfillment, urgeOrder } from '../../api/mutations/campus';
+import { createSubscribeAuthUrl } from '../../api/mutations/wechat-subscribe';
 import { fetchStoreList } from '../../api/queries/waimai';
 import { isRelayWaiting } from '../../utils/relay';
 import { openFulfillmentStream } from '../../utils/fulfillment-stream';
@@ -210,6 +219,9 @@ const updatedText = computed(() => {
 
 const urged = computed(() => !!cf.value.urged);
 const canUrge = computed(() => deriveCanUrge(fulfillment.value, terminal.value, status.value));
+/** 在途订单才提供微信位置提醒（每订阅 1 次 = 1 条提醒，终态后不再推送） */
+const canSubscribe = computed(() => !terminal.value);
+const subscribing = ref(false);
 
 const markers = computed(() => {
     const arr: any[] = [];
@@ -487,6 +499,42 @@ function onUrge() {
     });
 }
 
+/** 微信服务号一次性订阅授权页只能在微信内置浏览器完成 */
+function inWechatBrowser(): boolean {
+    // #ifdef H5
+    return /micromessenger/i.test(navigator.userAgent);
+    // #endif
+    // #ifndef H5
+    return false;
+    // #endif
+}
+
+async function onSubscribe() {
+    if (subscribing.value) return;
+    if (!inWechatBrowser()) {
+        uni.showToast({ title: t('subWechatOnly'), icon: 'none' });
+        return;
+    }
+    subscribing.value = true;
+    try {
+        // #ifdef H5
+        const origin = `${location.origin}${location.pathname}`;
+        // back 用站内页面路径（uni.redirectTo 需要），回跳地址才带 origin
+        const backUrl = `/pkg-order/pages/rider-tracking?code=${encodeURIComponent(code.value)}`;
+        // 回跳到独立结果页：微信会把 openid/scene/reserved 追加在 URL 上，由结果页解析并确认
+        const redirectUrl = `${origin}#/pkg-user/pages/subscribe-callback?back=${encodeURIComponent(backUrl)}`;
+        const res = await createSubscribeAuthUrl({ redirectUrl, purpose: 'riderLocation' });
+        if (!res?.url) throw new Error('no auth url');
+        location.href = res.url;
+        // #endif
+    } catch (e: any) {
+        const msg = e?.response?.errors?.[0]?.message || t('subFail');
+        uni.showToast({ title: msg, icon: 'none' });
+    } finally {
+        subscribing.value = false;
+    }
+}
+
 /** 拨门店电话：与订单页一致，按 channelToken 精确匹配店铺，否则回退第一家 */
 async function callStore() {
     try {
@@ -637,4 +685,23 @@ onUnload(() => {
     border: 1rpx solid $brand-color; padding: 0; margin: 0;
 }
 .rt__urged { font-size: 24rpx; color: #e02020; background: #fdeaea; border-radius: 999rpx; padding: 10rpx 26rpx; }
+.rt__sub {
+    margin-top: 16rpx;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8rpx;
+}
+.rt__sub-btn {
+    width: 100%;
+    height: 76rpx;
+    line-height: 76rpx;
+    font-size: 26rpx;
+    border-radius: 999rpx;
+    background: $brand-color;
+    color: #fff;
+    padding: 0;
+    margin: 0;
+}
+.rt__sub-hint { font-size: 20rpx; color: $text-color-placeholder; text-align: center; }
 </style>

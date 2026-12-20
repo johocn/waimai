@@ -48,6 +48,17 @@
                 <text :class="{ 'region-row__placeholder': !regionText(address) }">{{ regionText(address) || $t('checkout.regionPh') }}</text>
                 <text class="region-row__arrow">▸</text>
               </view>
+              <!-- 定位自动填写 / 地图选点：一次带出省市区 + 详细地址 + 学校/校区/楼栋，顾客只补门牌 -->
+              <view class="locate-fill">
+                <view class="locate-fill__item" @click="autoFillInlineAddress">
+                  <text class="locate-fill__icon">◎</text>
+                  <text class="locate-fill__text">{{ autofillLocating ? $t('checkout.autofillLocating') : $t('checkout.autofillBtn') }}</text>
+                </view>
+                <view class="locate-fill__item" @click="openMarkPoint">
+                  <text class="locate-fill__icon">▣</text>
+                  <text class="locate-fill__text">{{ $t('checkout.autofillMapBtn') }}</text>
+                </view>
+              </view>
               <input v-model="address.streetLine1" :placeholder="$t('checkout.detailPh')" class="input" />
               <!-- 地址簿为空时也能直接校内配送：选学校后，下方即出现校区/楼栋可选（不选=校外单段直送） -->
               <picker mode="selector" :range="inlineSchoolNames" @change="onInlineSchoolChange">
@@ -76,6 +87,7 @@
           :visible="markPointOpen"
           :initial="hasMarkPoint ? { lat: markLat as number, lng: markLng as number } : null"
           :address-hint="markAddressHint"
+          :target="storePoint"
           @close="markPointOpen = false"
           @picked="onMarked"
         />
@@ -532,7 +544,7 @@
 
 <script setup lang="ts">
 import { fmtUser, storeDayKey } from '../../utils/datetime';
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, nextTick } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import PickupLocationSheet from '../../components/PickupLocationSheet.vue';
 import RegionPicker from '../../components/RegionPicker.vue';
@@ -556,8 +568,9 @@ import { filterCampusRoutes } from '../../utils/errand';
 import { parseInvoiceTitles, type InvoiceTitle } from '../../utils/profile-mapping';
 import { useAuthStore } from '../../stores/auth';
 import { checkAuth } from '../../composables/useAuthGuard';
-import { getCurrentPosition, distanceMeters } from '../../utils/geo';
+import { getCurrentPosition, distanceMeters, geoFailHintKey, reverseGeocodeEx, type GeoAddress } from '../../utils/geo';
 import { formatAddressText } from '../../utils/address-parse';
+import { geoToAddressFields, pickBuilding as pickCampusBuilding, pickSchool as pickCampusSchool, pickZone as pickCampusZone } from '../../utils/address-autofill';
 import { addonDisplayText } from '../../utils/addon-fee';
 import { useLocaleStore } from '../../stores/locale';
 import { ADDRESS_LABELS, addressLabelKey } from '../../utils/addressLabel';
@@ -742,21 +755,119 @@ const hasMarkPoint = computed(() => markLat.value != null && markLng.value != nu
 const markedPointText = computed(() => (hasMarkPoint.value
     ? `${Number(markLat.value).toFixed(5)}, ${Number(markLng.value).toFixed(5)}`
     : ''));
-/** 选点初始中心：优先用收货地址文本做正向解析，解析失败再由组件回退当前定位 */
+/** 选点初始中心：优先用收货地址文本做正向解析，解析失败再由组件回退「店铺位置 → 当前定位 → 默认中心」 */
 const markAddressHint = computed(() => {
     const a = selectedAddress.value;
-    const region = [a?.province, a?.city, a?.district].filter(Boolean).join('');
-    return [region, a?.streetLine1 || address.streetLine1].filter(Boolean).join(' ').trim();
+    const fromSaved = a ? formatAddressText(a) : '';
+    if (fromSaved) return fromSaved;
+    // 地址簿为空时的内联表单：省 市 区 + 详细地址（无区县就退化成省市+详细地址）
+    return [
+        address.value.province,
+        address.value.city,
+        address.value.district,
+        address.value.streetLine1,
+        address.value.streetLine2,
+    ].map(x => String(x ?? '').trim()).filter(Boolean).join(' ');
 });
+
+// 配送目标（店铺）坐标：来自 waimaiStoreList 的 storeLat/storeLng，
+// 收货地址解析不出来、定位也不可用时，用它作为选点面板的兜底中心（不再退到写死的默认城市）
+const storePoint = ref<{ lat: number; lng: number } | null>(null);
 
 function openMarkPoint() {
     markPointOpen.value = true;
 }
 
-function onMarked(p: { lat: number; lng: number }) {
+/** 逆地理回填内联地址表单：只补空字段，不覆盖顾客已写的门牌/联系人 */
+async function applyGeoToInlineAddress(addr: GeoAddress | null | undefined): Promise<void> {
+    if (!addr?.province) return;
+    const f = geoToAddressFields(addr);
+    const a = address.value;
+    if (!a.province) a.province = f.province;
+    if (!a.city) a.city = f.city;
+    if (!a.district) a.district = f.district;
+    if (!a.streetLine1.trim()) a.streetLine1 = f.detail;
+    await autoPickCampus(f, `${f.detail} ${addr.formatted || ''} ${f.province}${f.city}${f.district}`);
+}
+
+/**
+ * 定位/标点后自动选学校 → 校区 → 楼栋（只在唯一命中时自动选）。
+ * 学校/校区/楼栋的数据源与手选完全一致，选中后仍可在下方 chips 里改，因此不影响既有交互。
+ */
+async function autoPickCampus(
+    f: { province: string; city: string; district: string; detail: string },
+    text: string,
+): Promise<void> {
+    const sid = pickCampusSchool(schools.value, f, text) || schoolId.value;
+    if (!sid) return;
+    if (String(sid) !== String(schoolId.value)) {
+        schoolId.value = String(sid);
+        inlineSchoolId.value = String(sid);
+        zoneId.value = '';
+        buildingId.value = '';
+        buildings.value = [];
+        routeChoice.value = 'R1';
+        await nextTick(); // schoolZones 依赖 schoolId，等它重算
+    }
+    if (!schoolId.value) return;
+    const zid = pickCampusZone(schoolZones.value, text);
+    if (!zid) return;
+    const zone = schoolZones.value.find((z: any) => String(z.id) === String(zid));
+    if (!zone) return;
+    await chooseZone(zone);
+    const bid = pickCampusBuilding(buildings.value, text);
+    if (bid) buildingId.value = bid;
+}
+
+const autofillLocating = ref(false);
+/** 内联表单「定位自动填写」：定位 → 逆地理 → 省市区/详细地址 + 学校/校区/楼栋 */
+async function autoFillInlineAddress(): Promise<void> {
+    if (autofillLocating.value) return;
+    autofillLocating.value = true;
+    uni.showLoading({ title: locale.t('checkout.autofillLocating'), mask: true });
+    try {
+        const pos = await getCurrentPosition(true);
+        if (!pos) {
+            // 拿不到坐标和「地图服务不可用」是两回事：前者是定位权限，直接把顾客引到地图选点
+            uni.hideLoading();
+            uni.showModal({
+                title: locale.t('checkout.locateFailTitle'),
+                content: locale.t('checkout.locateFailContent'),
+                confirmText: locale.t('checkout.autofillMapBtn'),
+                cancelText: locale.t('comp.cancel'),
+                success: (r: any) => {
+                    if (r.confirm) openMarkPoint();
+                },
+            });
+            return;
+        }
+        const geo = await reverseGeocodeEx(pos);
+        if (!geo.value?.province) {
+            // 逆地理失败要分清是「域名/key 未授权」还是网络问题，否则顾客只会看到笼统的「定位失败」
+            uni.hideLoading();
+            uni.showModal({
+                title: locale.t('checkout.geoFailTitle'),
+                content: locale.t(geoFailHintKey(geo.reason)),
+                showCancel: false,
+                confirmText: locale.t('comp.confirm'),
+            });
+            return;
+        }
+        await applyGeoToInlineAddress(geo.value);
+        uni.showToast({ title: locale.t('checkout.autofillDone'), icon: 'none' });
+    } finally {
+        uni.hideLoading();
+        autofillLocating.value = false;
+    }
+}
+
+function onMarked(p: { lat: number; lng: number; address?: GeoAddress | null }) {
     markLat.value = p.lat;
     markLng.value = p.lng;
     markPointOpen.value = false;
+    // 没选地址簿（内联表单）时，用标点的逆地理结果带出省市区/详细地址/学校校区，
+    // 这样「先标点 → 自动出地址 → 只补门牌」即可，少一次手写地址的环节
+    if (!selectedAddress.value && p.address) void applyGeoToInlineAddress(p.address);
 }
 // 内嵌新增表单（无地址时显示）
 const address = ref({ fullName: '', phoneNumber: '', streetLine1: '', streetLine2: '', city: '', province: '', district: '', postalCode: '', countryCode: 'CN', defaultShippingAddress: true });
@@ -928,6 +1039,12 @@ async function loadStoreRoutes() {
         const stores = await fetchStoreList();
         const storeToken = storeMeta.value.channelToken || tenantStore.token;
         const store = stores.find((s: any) => s.channelToken === storeToken);
+        // 店铺坐标 = 本单配送目标起点，供「标注送达位置」地图兜底定位
+        const sLat = Number(store?.storeLat);
+        const sLng = Number(store?.storeLng);
+        storePoint.value = Number.isFinite(sLat) && Number.isFinite(sLng) && !(sLat === 0 && sLng === 0)
+            ? { lat: sLat, lng: sLng }
+            : null;
         freeShipFen.value = store?.freeShippingThreshold ?? null;
         feeTiers.value = parseFeeTiers(store?.deliveryFeeTiers);
         promoText.value = store?.promoText ?? '';
@@ -2457,6 +2574,12 @@ onLoad((q: any) => {
 .seg-control { display: flex; gap: 16rpx; &__item { flex: 1; text-align: center; padding: 18rpx 0; font-size: 26rpx; border-radius: $radius-md; background: $bg-color; color: $text-color-secondary; border: 1rpx solid transparent; &.active { background: $brand-color-light; color: $brand-color; border-color: $brand-color; font-weight: 600; } } }
 .input { width: 100%; height: 80rpx; background: $bg-color; border-radius: $radius-sm; padding: 0 20rpx; font-size: 26rpx; margin-bottom: 16rpx; box-sizing: border-box; }
 .region-row { display: flex; justify-content: space-between; align-items: center; height: 80rpx; background: $bg-color; border-radius: $radius-sm; padding: 0 20rpx; font-size: 26rpx; margin-bottom: 16rpx; &__placeholder { color: $text-color-placeholder; } &__arrow { color: $text-color-placeholder; } }
+/* 定位自动填写/地图选点：一次带出省市区/详细地址/学校校区，减少手写 */
+.locate-fill { display: flex; gap: 12rpx; margin: -4rpx 0 16rpx;
+    &__item { display: flex; align-items: center; gap: 10rpx; padding: 12rpx 18rpx; border-radius: $radius-sm; background: rgba(255, 107, 0, .08); }
+    &__icon { font-size: 24rpx; color: $brand-color; }
+    &__text { font-size: 24rpx; color: $brand-color; }
+}
 .address-form { &__tip { font-size: 24rpx; color: $text-color-secondary; margin-bottom: 16rpx; } &__check { display: flex; justify-content: space-between; align-items: center; font-size: 26rpx; margin: 8rpx 0 16rpx; } &__save { height: 80rpx; line-height: 80rpx; background: $brand-color; color: #fff; font-size: 28rpx; border-radius: $radius-md; border: none; } }
 /* 地址标签（家/学校/公司）：与地址簿共用本地标签数据 */
 .address-block__label, .addr-option__label { font-size: 20rpx; color: #3b7ddd; border: 1rpx solid #3b7ddd; border-radius: 6rpx; padding: 2rpx 10rpx; }

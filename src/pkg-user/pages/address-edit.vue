@@ -6,8 +6,12 @@
         <text class="ae-locate__title">{{ $t('addressEdit.locateTitle') }}</text>
         <text class="ae-locate__hint">{{ regionText || $t('addressEdit.locateHint') }}</text>
       </view>
-      <view class="ae-locate__btn" :class="{ disabled: locating }" @click="locateFill">
-        {{ locating ? $t('addressEdit.locating') : $t('addressEdit.locateBtn') }}
+      <view class="ae-locate__btns">
+        <view class="ae-locate__btn" :class="{ disabled: locating }" @click="locateFill">
+          {{ locating ? $t('addressEdit.locating') : $t('addressEdit.locateBtn') }}
+        </view>
+        <!-- H5 定位常被浏览器/微信拒绝：直接接通地图，让顾客拖地图选点再自动带出地址 -->
+        <view class="ae-locate__btn ae-locate__btn--ghost" @click="openMapPick">{{ $t('addressEdit.mapPickBtn') }}</view>
       </view>
     </view>
 
@@ -112,17 +116,28 @@
         </view>
       </view>
     </view>
+
+    <!-- 地图选点：定位失败也能用；选完自动回填省市区/详细地址/学校校区，剩余门牌可继续编辑 -->
+    <LocationPicker
+      :visible="mapOpen"
+      :address-hint="mapAddressHint"
+      :target="storePoint"
+      @close="mapOpen = false"
+      @picked="onMapPicked"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, nextTick } from 'vue';
 import RegionPicker from '../../components/RegionPicker.vue';
+import LocationPicker from '../../components/LocationPicker.vue';
 import { fetchZones, fetchBuildings, fetchSchools, lastStoreToken } from '../../api/mutations/campus';
 import { fetchStoreList } from '../../api/queries/waimai';
 import { createCustomerAddress, updateCustomerAddress } from '../../api/mutations/user';
 import { parseAddressText, matchCampus } from '../../utils/address-parse';
 import { getCurrentPosition, reverseGeocode } from '../../utils/geo';
+import { geoToAddressFields, pickBuilding, pickSchool, pickZone } from '../../utils/address-autofill';
 import { useLocaleStore } from '../../stores/locale';
 
 const locale = useLocaleStore();
@@ -298,14 +313,84 @@ async function locateFill() {
             uni.showToast({ title: locale.t('addressEdit.locateFail'), icon: 'none' });
             return;
         }
-        form.value.province = addr.province;
-        form.value.city = addr.city || addr.province;
-        form.value.district = addr.district || form.value.district;
-        if (!form.value.detail.trim()) form.value.detail = (addr.street || addr.formatted || '').slice(0, 120);
+        await applyGeo(addr);
         uni.showToast({ title: locale.t('addressEdit.locateDone'), icon: 'none' });
     } finally {
         locating.value = false;
     }
+}
+
+/** 地图选点：H5/微信定位被拒时的主通路 —— 拖地图选点 → 逆地理 → 回填省市区/详细地址/学校校区 */
+const mapOpen = ref(false);
+const storePoint = ref<{ lat: number; lng: number } | null>(null);
+const mapAddressHint = computed(() => [
+    form.value.province,
+    form.value.city,
+    form.value.district,
+    form.value.detail,
+].filter(Boolean).join(' ').trim());
+
+async function openMapPick() {
+    if (!storePoint.value) {
+        try {
+            const stores: any[] = await fetchStoreList();
+            const st = stores.find((s: any) => s.channelToken === storeToken.value);
+            const lat = Number(st?.storeLat);
+            const lng = Number(st?.storeLng);
+            if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+                storePoint.value = { lat, lng };
+            }
+        } catch {
+            // 拿不到店铺坐标就走地址/定位兜底，不影响选点
+        }
+    }
+    mapOpen.value = true;
+}
+
+async function onMapPicked(p: { lat: number; lng: number; address?: any }) {
+    mapOpen.value = false;
+    if (!p?.address?.province) {
+        uni.showToast({ title: locale.t('addressEdit.mapPickFail'), icon: 'none' });
+        return;
+    }
+    // 顾客明确在地图上换了位置：省市区/详细地址按新位置覆盖，门牌仍可继续改
+    await applyGeo(p.address, { overwriteDetail: true });
+    uni.showToast({ title: locale.t('addressEdit.locateDone'), icon: 'none' });
+}
+
+/**
+ * 逆地理结果 → 表单：省市区 + 详细地址（默认只补空字段；地图选点时覆盖详细地址）
+ * + 自动选学校 → 校区 → 楼栋（唯一命中才选，其余交互与手选一致，可随时改）
+ */
+async function applyGeo(
+    addr: { province?: string; city?: string; district?: string; street?: string; formatted?: string },
+    opts: { overwriteDetail?: boolean } = {},
+): Promise<void> {
+    const f = geoToAddressFields(addr);
+    if (!f.province) return;
+    form.value.province = f.province;
+    form.value.city = f.city;
+    if (f.district) form.value.district = f.district;
+    if (opts.overwriteDetail || !form.value.detail.trim()) form.value.detail = f.detail;
+    const text = `${f.detail} ${addr.formatted || ''} ${f.province}${f.city}${f.district}`;
+    const sid = pickSchool(schools.value, f, text) || form.value.schoolId;
+    if (sid && String(sid) !== String(form.value.schoolId)) {
+        form.value.schoolId = String(sid);
+        form.value.zoneId = '';
+        form.value.buildingId = '';
+        buildings.value = [];
+        await nextTick();
+    }
+    if (!form.value.schoolId) return;
+    const zid = pickZone(schoolZones.value, text);
+    if (!zid) return;
+    form.value.zoneId = zid;
+    buildings.value = await fetchBuildings(zid, storeToken.value);
+    const bid = pickBuilding(buildings.value, text);
+    if (!bid) return;
+    form.value.buildingId = bid;
+    const b = buildings.value.find((x: any) => String(x.id) === String(bid));
+    if (b) fillFromBuilding(b, false);
 }
 
 /** 选学校：不选=校外地址（省市区+详细地址单段直送）；选了才出现校区/楼栋 */
@@ -488,8 +573,10 @@ async function save() {
     &__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
     &__title { font-size: 26rpx; font-weight: 600; color: $brand-color; }
     &__hint { font-size: 22rpx; color: $text-color-secondary; }
+    &__btns { flex-shrink: 0; display: flex; gap: 12rpx; }
     &__btn { flex-shrink: 0; font-size: 24rpx; color: #fff; background: $brand-color; border-radius: 999rpx; padding: 10rpx 26rpx;
         &.disabled { opacity: .6; }
+        &--ghost { color: $brand-color; background: #fff; border: 1rpx solid rgba(255, 107, 0, .45); }
     }
 }
 .ae-paste { display: flex; align-items: center; gap: 16rpx; background: #fff8ef; border: 1rpx solid #ffd9ad; border-radius: $radius-md; padding: 22rpx 26rpx; margin-bottom: 20rpx;

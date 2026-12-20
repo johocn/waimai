@@ -7,7 +7,8 @@ export interface GeoPoint {
 
 const CACHE_KEY = 'geo_position_v1';
 const CACHE_TTL_MS = 10 * 60_000;
-const LOCATION_TIMEOUT_MS = 4000;
+/** 浏览器定位首次要弹授权，4s 在真实手机上经常提前判超时 */
+const LOCATION_TIMEOUT_MS = 8000;
 
 /** 读取 10 分钟内的定位缓存；过期/损坏返回 null */
 export function readCachedPosition(): GeoPoint | null {
@@ -24,12 +25,34 @@ export function readCachedPosition(): GeoPoint | null {
     }
 }
 
-/** 获取当前定位：优先缓存；失败/拒绝/超时返回 null（调用方降级，不阻断页面） */
+/** 写定位缓存（失败不影响本次使用） */
+function cachePosition(p: GeoPoint): void {
+    try {
+        uni.setStorageSync(CACHE_KEY, JSON.stringify({ lat: p.lat, lng: p.lng, at: Date.now() }));
+    } catch {
+        /* 存储失败不影响本次使用 */
+    }
+}
+
+/** 获取当前定位：优先缓存；微信内优先 JS-SDK（最可靠），再退浏览器定位；失败/拒绝/超时返回 null（调用方降级，不阻断页面） */
 export async function getCurrentPosition(force = false): Promise<GeoPoint | null> {
     if (!force) {
         const cached = readCachedPosition();
         if (cached) return cached;
     }
+    // #ifdef H5
+    try {
+        // 微信浏览器的 navigator.geolocation 常被拒；JS-SDK getLocation 走公众号授权，成功率明显更高
+        const { getWxLocation } = await import('./wechat');
+        const wxPos = await getWxLocation();
+        if (wxPos) {
+            cachePosition(wxPos);
+            return wxPos;
+        }
+    } catch {
+        /* 非微信/签名不可用：继续走浏览器定位 */
+    }
+    // #endif
     return new Promise<GeoPoint | null>(resolve => {
         let done = false;
         const finish = (p: GeoPoint | null) => {
@@ -46,11 +69,7 @@ export async function getCurrentPosition(force = false): Promise<GeoPoint | null
                 const lat = Number(res?.latitude);
                 const lng = Number(res?.longitude);
                 if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish(null);
-                try {
-                    uni.setStorageSync(CACHE_KEY, JSON.stringify({ lat, lng, at: Date.now() }));
-                } catch {
-                    /* 存储失败不影响本次使用 */
-                }
+                cachePosition({ lat, lng });
                 finish({ lat, lng });
             },
             fail: () => {
@@ -81,6 +100,34 @@ export function distanceMeters(point: GeoPoint, item: { lat?: number | null; lng
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
     return haversineMeters(point, { lat, lng });
 }
+
+/** 标注送达点：默认中心来源（按优先级从高到低） */
+export type MarkCenterSource = 'initial' | 'address' | 'target' | 'position' | 'default';
+
+/** 兜底中心：收货地址解析、配送目标、定位都拿不到时的最后中心（长春人民广场），仅避免地图白屏 */
+export const MARK_DEFAULT_CENTER: GeoPoint = { lat: 43.8171, lng: 125.3235 };
+
+/** 坐标是否可用（有限数且在经纬度范围内），后端 setDeliveryTarget 同口径 */
+export function isValidPoint(p: GeoPoint | null | undefined): p is GeoPoint {
+    const lat = Number(p?.lat);
+    const lng = Number(p?.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+        && !(lat === 0 && lng === 0);
+}
+
+/**
+ * 选点面板初始中心：按优先级取第一个可用坐标 —— 上次标注 → 收货地址解析 → 配送目标(店铺)
+ * → 当前定位 → 默认中心。抽成纯函数便于单测，UI 只负责把候选算出来。
+ */
+export function pickMarkCenter(
+    candidates: Array<{ source: MarkCenterSource; point?: GeoPoint | null }>,
+): { source: MarkCenterSource; point: GeoPoint } {
+    for (const c of candidates) {
+        if (isValidPoint(c.point)) return { source: c.source, point: { lat: Number(c.point.lat), lng: Number(c.point.lng) } };
+    }
+    return { source: 'default', point: { ...MARK_DEFAULT_CENTER } };
+}
+
 
 /** 逆地理结果：省/市/区 + 街道门牌（用于收货地址「定位自动带出省市区」） */
 export interface GeoAddress {
@@ -165,12 +212,55 @@ function requestReverse(point: GeoPoint, key: string): Promise<any> {
 }
 
 /**
+ * 腾讯地图接口失败原因。
+ * 2026-12 实测：生产 key 未授权 www.lindabang.cn 时接口返回 status=110，
+ * 旧代码只返回 null，页面上统一提示「定位失败」，把「key 未授权」误报成「定位失败」，
+ * 用户无从判断该改权限还是改地址。这里把原因带出来，交给 UI 分别提示。
+ */
+export type GeoFailReason = 'no_key' | 'unauthorized' | 'quota' | 'not_found' | 'request_failed';
+
+export interface GeoLookup<T> {
+    value: T | null;
+    /** value 为 null 时的原因；null 表示未发起请求或无失败（如入参为空） */
+    reason: GeoFailReason | null;
+}
+
+/** 腾讯 status → 失败原因（110/111/112/113/199 都属于 key 或来源域名未授权） */
+export function geoFailReasonFromStatus(status: unknown): GeoFailReason {
+    // null/undefined 是「没有响应体」（网络失败/JSONP 超时），不能当成 status=0
+    if (status === null || status === undefined || status === '') return 'request_failed';
+    const s = Number(status);
+    if ([110, 111, 112, 113, 199].includes(s)) return 'unauthorized';
+    // 120=每秒请求超限，121=当日调用量已达上限：key 有效但配额用尽，与网络故障要分开提示
+    if (s === 120 || s === 121) return 'quota';
+    if (s === 0) return 'not_found';
+    return 'request_failed';
+}
+
+/** 失败原因 → i18n key，避免各页面各自映射文案 */
+export function geoFailHintKey(reason: GeoFailReason | null): string {
+    switch (reason) {
+        case 'no_key': return 'checkout.geoNoKey';
+        case 'unauthorized': return 'checkout.geoUnauthorized';
+        case 'quota': return 'checkout.geoQuota';
+        case 'not_found': return 'checkout.geoNotFound';
+        case 'request_failed': return 'checkout.geoRequestFailed';
+        default: return 'checkout.autofillFail';
+    }
+}
+
+/**
  * 正向地理编码：把收货地址文本解析成坐标，作为地图选点的初始中心。
  * 失败返回 null（选点面板退化为按定位/默认中心打开），不阻断下单。
  */
 export async function forwardGeocode(address: string): Promise<GeoPoint | null> {
+    return (await forwardGeocodeEx(address)).value;
+}
+
+export async function forwardGeocodeEx(address: string): Promise<GeoLookup<GeoPoint>> {
     const text = String(address ?? '').trim();
-    if (!text || !QQMAP_KEY) return null;
+    if (!text) return { value: null, reason: null };
+    if (!QQMAP_KEY) return { value: null, reason: 'no_key' };
     const url = `https://apis.map.qq.com/ws/geocoder/v1/?address=${encodeURIComponent(text)}&key=${QQMAP_KEY}`;
     let payload: any = null;
     // #ifdef H5
@@ -207,8 +297,11 @@ export async function forwardGeocode(address: string): Promise<GeoPoint | null> 
     const loc = payload?.result?.location;
     const lat = Number(loc?.lat);
     const lng = Number(loc?.lng);
-    if (Number(payload?.status) !== 0 || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    return { lat, lng };
+    if (!payload) return { value: null, reason: 'request_failed' };
+    const status = Number(payload?.status);
+    if (status !== 0) return { value: null, reason: geoFailReasonFromStatus(status) };
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { value: null, reason: 'not_found' };
+    return { value: { lat, lng }, reason: null };
 }
 
 /**
@@ -216,9 +309,14 @@ export async function forwardGeocode(address: string): Promise<GeoPoint | null> 
  * 未配置 Key、网络失败、接口报错都返回 null，调用方保持手填流程不受阻断。
  */
 export async function reverseGeocode(point: GeoPoint): Promise<GeoAddress | null> {
-    if (!point || !QQMAP_KEY) return null;
+    return (await reverseGeocodeEx(point)).value;
+}
+
+export async function reverseGeocodeEx(point: GeoPoint): Promise<GeoLookup<GeoAddress>> {
+    if (!point) return { value: null, reason: null };
+    if (!QQMAP_KEY) return { value: null, reason: 'no_key' };
     const cached = readReverseCache(point);
-    if (cached) return cached;
+    if (cached) return { value: cached, reason: null };
     let payload: any = null;
     // #ifdef H5
     payload = await jsonpReverse(point, QQMAP_KEY);
@@ -226,9 +324,11 @@ export async function reverseGeocode(point: GeoPoint): Promise<GeoAddress | null
     // #ifndef H5
     payload = await requestReverse(point, QQMAP_KEY);
     // #endif
-    if (!payload || Number(payload.status) !== 0) return null;
+    if (!payload) return { value: null, reason: 'request_failed' };
+    const status = Number(payload?.status);
+    if (status !== 0) return { value: null, reason: geoFailReasonFromStatus(status) };
     const addr = toGeoAddress(payload);
-    if (!addr) return null;
+    if (!addr) return { value: null, reason: 'not_found' };
     REVERSE_CACHE.set(reverseCacheKey(point), { at: Date.now(), value: addr });
-    return addr;
+    return { value: addr, reason: null };
 }

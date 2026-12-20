@@ -1101,6 +1101,18 @@ async function openNav(o: any) {
         const dropoff = relay && !secondLeg ? handover : building;
         const target = status(o) === 'in_progress' ? dropoff : pickup;
         if (!target) {
+            // 送达点未标点（校外直送常见）：把收货地址复制给骑手，比只提示「无坐标」更有用
+            const addr = String(nav?.buildingDetail || nav?.buildingName || '').trim();
+            if (addr) {
+                await executeNavPlan({ primary: { kind: 'copy', text: addr }, fallbacks: [] });
+                uni.showModal({
+                    title: locale.t('riderDelivering.navDropoff'),
+                    content: locale.t('riderDelivering.navNoTarget').replace('{addr}', addr),
+                    showCancel: false,
+                    confirmText: locale.t('riderDelivering.contactKnown'),
+                });
+                return;
+            }
             uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
             return;
         }
@@ -1148,7 +1160,19 @@ async function openFullNav(o: any) {
         const nav = await fetchRiderNav(o.id);
         const plan = planFullNav(detectNavEnv(), nav, navLabels(), navKey());
         if (!plan) {
-            uni.showToast({ title: locale.t('riderDelivering.fullNavUnavailable'), icon: 'none' });
+            // 送达点未标点（校外直送/楼栋无坐标）：不能报「未配置地图 Key」，改为复制收货地址供地图 App 搜索
+            const addr = String(nav?.buildingDetail || nav?.buildingName || '').trim();
+            if (addr) {
+                await executeNavPlan({ primary: { kind: 'copy', text: addr }, fallbacks: [] });
+                uni.showModal({
+                    title: locale.t('riderDelivering.fullNav'),
+                    content: locale.t('riderDelivering.fullNavNoTarget').replace('{addr}', addr),
+                    showCancel: false,
+                    confirmText: locale.t('riderDelivering.contactKnown'),
+                });
+                return;
+            }
+            uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
             return;
         }
         const ok = await executeNavPlan(plan);

@@ -29,10 +29,10 @@ function campusClient(channelToken?: string) {
 // campusSetDeliveryTarget(zoneId: ID!, buildingId: ID!, route: String, slotId: Int): Order!
 
 export const CAMPUS_SET_DELIVERY_TARGET = gql`
-    mutation campusSetDeliveryTarget($zoneId: ID, $buildingId: ID, $route: String, $slotId: Int, $detail: String) {
-        campusSetDeliveryTarget(zoneId: $zoneId, buildingId: $buildingId, route: $route, slotId: $slotId, detail: $detail) {
+    mutation campusSetDeliveryTarget($zoneId: ID, $buildingId: ID, $route: String, $slotId: Int, $detail: String, $lat: Float, $lng: Float) {
+        campusSetDeliveryTarget(zoneId: $zoneId, buildingId: $buildingId, route: $route, slotId: $slotId, detail: $detail, lat: $lat, lng: $lng) {
             id
-            customFields { buildingId campusZone fulfillmentRoute deliverySlotId deliverySlotText deliveryDetail }
+            customFields { buildingId campusZone fulfillmentRoute deliverySlotId deliverySlotText deliveryDetail lat lng }
         }
     }
 `;
@@ -122,7 +122,7 @@ export const MY_RIDER_PROFILE = gql`
 `;
 
 export function setDeliveryTarget(
-    v: { zoneId?: string | null; buildingId?: string | null; route?: string; slotId?: number; detail?: string },
+    v: { zoneId?: string | null; buildingId?: string | null; route?: string; slotId?: number; detail?: string; lat?: number | null; lng?: number | null },
     channelToken?: string,
 ) {
     // 写配送目标必须与分区同渠道：显式带店铺 token，避免全局 tenant 被复位成默认渠道后报「分区不属于当前店铺」
@@ -132,6 +132,8 @@ export function setDeliveryTarget(
         route: v.route,
         slotId: v.slotId,
         detail: v.detail ?? null,
+        lat: v.lat ?? null,
+        lng: v.lng ?? null,
     });
 }
 export function fetchZones(channelToken?: string) { return campusClient(channelToken).request(CAMPUS_ZONES).then((r: any) => r?.campusZones ?? []); }

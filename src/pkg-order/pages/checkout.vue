@@ -25,47 +25,84 @@
         <text class="campus-empty__hint">{{ $t('checkout.chooseOtherHint') }}</text>
       </view>
       <template v-else>
-        <!-- 收货地址卡片：展示地址簿里的校园地址（联系人/电话/分区·楼栋·门牌），可更换或新增；
-             未选地址时内联填写联系人/电话/门牌，避免骑手拿不到联系方式与房间号 -->
+        <!-- 收货地址：与快递/主流外卖一致（省市区 + 详细地址）；分区/楼栋在下方作为校内配送点 -->
         <view class="campus-addr">
-          <template v-if="campusAddress">
+          <template v-if="selectedAddress">
             <view class="campus-addr__head">
-              <text class="campus-addr__name">{{ campusAddress.fullName }}</text>
-              <text class="campus-addr__phone">{{ campusAddress.phoneNumber }}</text>
-              <text v-if="campusAddress.defaultShippingAddress" class="campus-addr__tag">{{ $t('checkout.defaultTag') }}</text>
-              <text v-if="campusPickSourceText" class="campus-addr__tag campus-addr__tag--hint">{{ campusPickSourceText }}</text>
-              <text class="campus-addr__chg" @click="openCampusPicker">{{ $t('checkout.changeAddr') }}</text>
+              <text class="campus-addr__name">{{ selectedAddress.fullName }}</text>
+              <text class="campus-addr__phone">{{ selectedAddress.phoneNumber }}</text>
+              <text v-if="selectedAddress.defaultShippingAddress" class="campus-addr__tag">{{ $t('checkout.defaultTag') }}</text>
+              <text class="campus-addr__chg" @click="showAddressPicker = true">{{ $t('checkout.changeAddr') }}</text>
             </view>
-            <text class="campus-addr__detail">{{ campusAddressText }}</text>
+            <text class="campus-addr__detail">{{ targetAddressText }}</text>
           </template>
           <template v-else>
             <view class="campus-addr__head">
               <text class="campus-addr__name">{{ $t('checkout.addrTitle') }}</text>
-              <text class="campus-addr__chg" @click="goNewCampusAddress">{{ $t('checkout.addAddr') }}</text>
+              <text class="campus-addr__chg" @click="showAddressPicker = true">{{ $t('checkout.pickFromBook') }}</text>
             </view>
             <view class="campus-addr__form">
               <input v-model="contactName" :placeholder="$t('checkout.namePh')" class="input" />
               <input v-model="contactPhone" :placeholder="$t('checkout.phonePh')" type="number" class="input" />
-              <input v-model="roomNo" :placeholder="$t('checkout.roomPh')" class="input" />
+              <view class="region-row" @click="openRegionPicker('inline')">
+                <text :class="{ 'region-row__placeholder': !regionText(address) }">{{ regionText(address) || $t('checkout.regionPh') }}</text>
+                <text class="region-row__arrow">▸</text>
+              </view>
+              <input v-model="address.streetLine1" :placeholder="$t('checkout.detailPh')" class="input" />
+              <!-- 地址簿为空时也能直接校内配送：选学校后，下方即出现校区/楼栋可选（不选=校外单段直送） -->
+              <picker mode="selector" :range="inlineSchoolNames" @change="onInlineSchoolChange">
+                <view class="region-row">
+                  <text :class="{ 'region-row__placeholder': !inlineSchoolId }">{{ inlineSchoolLabel }}</text>
+                  <text class="region-row__arrow">▸</text>
+                </view>
+              </picker>
+              <text class="inline-campus__hint">{{ $t('checkout.inlineSchoolHint') }}</text>
             </view>
-            <text class="campus-addr__pick" @click="openCampusPicker">{{ $t('checkout.pickFromBook') }}</text>
           </template>
+          <text class="campus-addr__pick" @click="goNewCampusAddress">{{ $t('checkout.addAddr') }}</text>
         </view>
-        <view class="campus-label">{{ $t('checkout.pickZone') }}</view>
-        <view class="chip-row">
-          <view v-for="z in zones" :key="z.id" class="chip" :class="{ on: zoneId === z.id }" @click="chooseZone(z)">
-            {{ z.name }}<text v-if="zonePrice(z) != null" class="chip__sub"> ¥{{ (Number(zonePrice(z)) / 100).toFixed(2) }}</text>
+        <!-- 校外直送：顾客标注送达坐标，骑手才能导航到楼下；未标注允许下单，但会提示只能送到门口 -->
+        <view class="mark-point" v-if="!isSchoolAddress">
+          <view class="mark-point__row" @click="openMarkPoint">
+            <text class="mark-point__label">{{ $t('checkout.markPoint') }}</text>
+            <text class="mark-point__val" :class="{ 'mark-point__val--empty': !hasMarkPoint }">
+              {{ hasMarkPoint ? markedPointText : $t('checkout.markPointUnset') }}
+            </text>
+            <text class="mark-point__arrow">▸</text>
           </view>
+          <text class="mark-point__warn" v-if="!hasMarkPoint">{{ $t('checkout.markPointWarn') }}</text>
         </view>
-        <view class="campus-label">{{ $t('checkout.pickBuilding') }}</view>
-        <view class="chip-row">
-          <view v-for="b in buildings" :key="b.id" class="chip" :class="{ on: buildingId === b.id }" @click="pickBuilding(b)">
-            {{ b.name }}<text v-if="b.detail" class="chip__sub"> {{ b.detail }}</text>
+        <LocationPicker
+          :visible="markPointOpen"
+          :initial="hasMarkPoint ? { lat: markLat as number, lng: markLng as number } : null"
+          :address-hint="markAddressHint"
+          @close="markPointOpen = false"
+          @picked="onMarked"
+        />
+        <!-- 学校：只有校内地址（地址挂了学校）才显示校区/楼栋并可改默认配送点，走 R1 两段接力 -->
+        <template v-if="isSchoolAddress">
+          <view class="campus-school">
+            <text class="campus-school__name">{{ schoolName }}</text>
+            <text class="campus-school__hint">{{ $t('checkout.schoolRelayHint') }}</text>
           </view>
-          <view v-if="!buildings.length" class="campus-empty__hint">{{ $t('checkout.noBuildings') }}</view>
-        </view>
-        <!-- 楼栋缺坐标：接力配送会回退默认交接点，避免顾客误以为会送到楼下 -->
-        <view v-if="selectedBuildingNoCoords" class="slot-schedule-hint">{{ $t('checkout.buildingNoCoordsHint') }}</view>
+          <view class="campus-label">{{ $t('checkout.pickZone') }}</view>
+          <view class="chip-row">
+            <view v-for="z in schoolZones" :key="z.id" class="chip" :class="{ on: zoneId === z.id }" @click="chooseZone(z)">
+              {{ z.name }}<text v-if="zonePrice(z) != null" class="chip__sub"> ¥{{ (Number(zonePrice(z)) / 100).toFixed(2) }}</text>
+            </view>
+          </view>
+          <view class="campus-label">{{ $t('checkout.pickBuilding') }}</view>
+          <view class="chip-row">
+            <view v-for="b in buildings" :key="b.id" class="chip" :class="{ on: buildingId === b.id }" @click="pickBuilding(b)">
+              {{ b.name }}<text v-if="b.detail" class="chip__sub"> {{ b.detail }}</text>
+            </view>
+            <view v-if="!buildings.length" class="campus-empty__hint">{{ $t('checkout.noBuildings') }}</view>
+          </view>
+          <!-- 楼栋缺坐标：接力配送会回退默认交接点，避免顾客误以为会送到楼下 -->
+          <view v-if="selectedBuildingNoCoords" class="slot-schedule-hint">{{ $t('checkout.buildingNoCoordsHint') }}</view>
+        </template>
+        <!-- 校外地址：按省市区 + 详细地址单段直送，不显示分区/楼栋 -->
+        <view v-else class="slot-schedule-hint">{{ $t('checkout.outsideSchoolHint') }}</view>
         <view class="campus-label">{{ $t('checkout.slotLabel') }}</view>
         <view class="chip-row">
           <view class="chip" :class="{ on: !slotDate }" @click="clearSlotPick">{{ $t('checkout.asap') }}</view>
@@ -99,7 +136,7 @@
           <text v-if="selectedAddress.defaultShippingAddress" class="address-block__tag">{{ $t('checkout.defaultTag') }}</text>
           <text v-if="addrLabel(selectedAddress.id)" class="address-block__label">{{ addrLabel(selectedAddress.id) }}</text>
         </view>
-        <text class="address-block__detail">{{ selectedAddress.province }} {{ selectedAddress.city }} {{ selectedAddress.streetLine1 }}{{ selectedAddress.streetLine2 ? ' ' + selectedAddress.streetLine2 : '' }}</text>
+        <text class="address-block__detail">{{ formatAddressText(selectedAddress) || selectedAddress.streetLine1 }}{{ selectedAddress.streetLine2 ? ' ' + selectedAddress.streetLine2 : '' }}</text>
         <text class="address-block__change">{{ $t('checkout.changeAddr') }}</text>
       </view>
       <!-- 无地址：显示新增表单 -->
@@ -142,7 +179,7 @@
               <text v-if="addr.defaultShippingAddress" class="addr-option__tag">{{ $t('checkout.defaultTag') }}</text>
               <text v-if="addrLabel(addr.id)" class="addr-option__label">{{ addrLabel(addr.id) }}</text>
             </view>
-            <text class="addr-option__detail">{{ addr.province }} {{ addr.city }} {{ addr.streetLine1 }}{{ addr.streetLine2 ? ' ' + addr.streetLine2 : '' }}</text>
+            <text class="addr-option__detail">{{ formatAddressText(addr) || addr.streetLine1 }}{{ addr.streetLine2 ? ' ' + addr.streetLine2 : '' }}</text>
             <view class="addr-option__actions">
               <text class="addr-option__edit" @click.stop="openEditForm(addr)">{{ $t('checkout.edit') }}</text>
               <text class="addr-option__del" @click.stop="deleteAddress(addr.id)">{{ $t('checkout.del') }}</text>
@@ -182,43 +219,6 @@
         </scroll-view>
         <view class="addr-modal__fab addr-modal__fab--save" @click="saveAddressForm">
           <text>{{ $t('checkout.save') }}</text>
-        </view>
-      </view>
-    </view>
-
-    <!-- 校园地址簿弹层：选已有地址（分区+楼栋+门牌）、设默认、编辑、新增 -->
-    <view v-if="showCampusPicker" class="addr-modal-mask" @click.self="showCampusPicker = false">
-      <view class="addr-modal">
-        <view class="addr-modal__head">
-          <text class="addr-modal__title">{{ $t('checkout.pickerTitle') }}</text>
-          <text class="addr-modal__close" @click="showCampusPicker = false">✕</text>
-        </view>
-        <scroll-view class="addr-modal__list" scroll-y>
-          <view
-            v-for="a in campusAddressOptions"
-            :key="a.id"
-            class="addr-option"
-            :class="{ selected: campusAddress?.id === a.id }"
-            @click="chooseCampusAddress(a)"
-          >
-            <view class="addr-option__top">
-              <text class="addr-option__name">{{ a.fullName }}</text>
-              <text class="addr-option__phone">{{ a.phoneNumber }}</text>
-              <text v-if="a.defaultShippingAddress" class="addr-option__tag">{{ $t('checkout.defaultTag') }}</text>
-              <text v-if="addrLabel(a.id)" class="addr-option__label">{{ addrLabel(a.id) }}</text>
-            </view>
-            <text class="addr-option__detail">{{ a._text }}</text>
-            <view class="addr-option__actions">
-              <text class="addr-option__edit" @click.stop="editCampusAddress(a)">{{ $t('checkout.edit') }}</text>
-              <text v-if="!a.defaultShippingAddress" class="addr-option__default" @click.stop="setCampusDefault(a)">{{ $t('checkout.setDefaultTag') }}</text>
-            </view>
-          </view>
-          <view v-if="campusAddressOptions.length === 0" class="addr-modal__empty">
-            <text>{{ $t('checkout.noCampusAddr') }}</text>
-          </view>
-        </scroll-view>
-        <view class="addr-modal__fab" @click="goNewCampusAddress">
-          <text>{{ $t('checkout.addAddr') }}</text>
         </view>
       </view>
     </view>
@@ -277,9 +277,29 @@
       </view>
     </view>
 
+    <!-- 商品清单（紧贴金额汇总上方）：图片/名称/规格/加料/数量/小计；
+         数量只读，改数量回购物车（结算页直接加减会牵动配送费、优惠券、起送价与预约时段） -->
+    <view class="section" v-if="cart.order?.lines?.length">
+      <view class="goods-head">
+        <text class="section__title goods-head__title">{{ $t('checkout.goodsTitle') }}</text>
+        <text class="goods-head__edit" @click="goCart">{{ $t('checkout.goodsEdit') }}</text>
+      </view>
+      <view v-for="l in cart.order.lines" :key="l.id" class="goods-line">
+        <VImage :src="lineImage(l)" width="104rpx" height="104rpx" class="goods-line__img" />
+        <view class="goods-line__body">
+          <text class="goods-line__name">{{ l.productVariant?.name }}</text>
+          <text v-if="lineOptionsText(l)" class="goods-line__opt">{{ lineOptionsText(l) }}</text>
+          <text v-if="lineAddonText(l)" class="goods-line__opt goods-line__opt--addon">{{ lineAddonText(l) }}</text>
+          <view class="goods-line__foot">
+            <text class="goods-line__qty">×{{ l.quantity }}</text>
+            <text class="goods-line__price">¥{{ cart.formatPrice(l.linePriceWithTax ?? (l.unitPriceWithTax || 0) * (l.quantity || 1)) }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
     <view class="checkout-page__summary" v-if="cart.order">
       <view class="summary-row"><text>{{ $t('checkout.goodsTotal') }}</text><text>¥{{ originalSubTotalYuan }}</text></view>
-      <view class="summary-row" v-if="activeTab === 'campus' && deliveryFeeFen != null"><text>{{ $t('checkout.deliveryFee') }}</text><text>¥{{ (deliveryFeeFen / 100).toFixed(2) }}</text></view>
       <view class="summary-row" v-if="activeTab === 'campus' && minOrderFen != null"><text>{{ $t('checkout.minOrder') }}</text><text>{{ $t('checkout.minOrderText').replace('{c}', (minOrderFen / 100).toFixed(2)) }}</text></view>
       <!-- 打包费/餐盒费（P1）：店铺级配置 + 商品级覆盖，结算时由后端落一条 surcharge -->
       <view class="summary-row" v-if="showPackingFee"><text>{{ packingFeeLabel }}</text><text>¥{{ (packingFeeFen / 100).toFixed(2) }}</text></view>
@@ -516,6 +536,7 @@ import { ref, computed, onMounted } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import PickupLocationSheet from '../../components/PickupLocationSheet.vue';
 import RegionPicker from '../../components/RegionPicker.vue';
+import LocationPicker from '../../components/LocationPicker.vue';
 import type { PickupLocation } from '../../types/pickup';
 import { useCartStore } from '../../stores/cart';
 import { useUIStore } from '../../stores/ui';
@@ -523,7 +544,7 @@ import { getActiveOrder, getEligibleShippingMethods, getOrderByCode } from '../.
 import { getActiveCustomer, getEligiblePaymentMethods } from '../../api/queries/user';
 import { getPickupLocations } from '../../api/queries/pickup';
 import { setOrderShippingAddress, setOrderShippingMethod, transitionOrderToState, addPaymentToOrder, setOrderPickupLocation, cancelPayment, setOrderCustomFields } from '../../api/mutations/checkout';
-import { setDeliveryTarget, fetchZones, fetchBuildings, fetchSlots } from '../../api/mutations/campus';
+import { setDeliveryTarget, fetchZones, fetchBuildings, fetchSlots, fetchSchools } from '../../api/mutations/campus';
 import { createCustomerAddress, updateCustomerAddress, deleteCustomerAddress } from '../../api/mutations/address';
 import { handlePayment, type PaymentMethod } from '../../composables/usePayment';
 import { useTenantStore } from '../../stores/tenant';
@@ -535,6 +556,8 @@ import { parseInvoiceTitles, type InvoiceTitle } from '../../utils/profile-mappi
 import { useAuthStore } from '../../stores/auth';
 import { checkAuth } from '../../composables/useAuthGuard';
 import { getCurrentPosition, distanceMeters } from '../../utils/geo';
+import { formatAddressText } from '../../utils/address-parse';
+import { addonDisplayText } from '../../utils/addon-fee';
 import { useLocaleStore } from '../../stores/locale';
 import { ADDRESS_LABELS, addressLabelKey } from '../../utils/addressLabel';
 import { useFavoritesStore } from '../../stores/favorites';
@@ -708,6 +731,32 @@ const showInvoiceSheet = ref(false);
 const showAddressPicker = ref(false);
 const customerAddresses = ref<any[]>([]);
 const selectedAddress = ref<any>(null);
+
+// ===== 校外直送：顾客标注送达坐标（gcj02）=====
+// 有坐标骑手可导航到楼下；未标注允许下单，但结算页提示 + 提交时二次确认（只能送到门口并电话联系）
+const markLat = ref<number | null>(null);
+const markLng = ref<number | null>(null);
+const markPointOpen = ref(false);
+const hasMarkPoint = computed(() => markLat.value != null && markLng.value != null);
+const markedPointText = computed(() => (hasMarkPoint.value
+    ? `${Number(markLat.value).toFixed(5)}, ${Number(markLng.value).toFixed(5)}`
+    : ''));
+/** 选点初始中心：优先用收货地址文本做正向解析，解析失败再由组件回退当前定位 */
+const markAddressHint = computed(() => {
+    const a = selectedAddress.value;
+    const region = [a?.province, a?.city, a?.district].filter(Boolean).join('');
+    return [region, a?.streetLine1 || address.streetLine1].filter(Boolean).join(' ').trim();
+});
+
+function openMarkPoint() {
+    markPointOpen.value = true;
+}
+
+function onMarked(p: { lat: number; lng: number }) {
+    markLat.value = p.lat;
+    markLng.value = p.lng;
+    markPointOpen.value = false;
+}
 // 内嵌新增表单（无地址时显示）
 const address = ref({ fullName: '', phoneNumber: '', streetLine1: '', streetLine2: '', city: '', province: '', district: '', postalCode: '', countryCode: 'CN', defaultShippingAddress: true });
 // 弹窗新增/编辑表单
@@ -731,10 +780,87 @@ const pickupLoading = ref(false);
 const campusRoutes = ref<string[]>([]);            // 店铺 routesEnabled（URL 透传兜底，onLoad 后动态刷新）
 const routeChoice = ref<'R3' | 'R1' | 'R2'>('R3');
 const zones = ref<any[]>([]);
+const schools = ref<any[]>([]);
+// 当前收货地址所属学校：有值=校内地址（可改校区/楼栋，走 R1 两段）；空=校外地址（单段直送 R3）
+const schoolId = ref('');
+const isSchoolAddress = computed(() => !!schoolId.value);
+const schoolName = computed(() => schools.value.find((s: any) => String(s.id) === String(schoolId.value))?.name || '');
+/** 地址簿为空时的内联校内配送：选学校即把 schoolId 置为校内，下方复用校区/楼栋 chips */
+const inlineSchoolId = ref('');
+const inlineSchoolNames = computed(() => [locale.t('addressEdit.schoolNone'), ...schools.value.map((s: any) => s.name)]);
+const inlineSchoolLabel = computed(() => {
+    const hit = schools.value.find((s: any) => String(s.id) === String(inlineSchoolId.value));
+    return hit?.name || locale.t('checkout.inlineSchoolPlaceholder');
+});
+/** 内联选学校：不选=校外（R3 单段直送）；选了=校内（R1，按下方校区+楼栋） */
+function onInlineSchoolChange(e: any) {
+    const idx = Number(e.detail.value);
+    const s = idx > 0 ? schools.value[idx - 1] : null;
+    inlineSchoolId.value = s ? String(s.id) : '';
+    schoolId.value = inlineSchoolId.value;
+    zoneId.value = '';
+    buildingId.value = '';
+    buildings.value = [];
+    routeChoice.value = inlineSchoolId.value ? 'R1' : 'R3';
+}
+/** 校区=分区：只显示当前学校下的校区（历史未挂学校的分区不参与校内配送点选择） */
+const schoolZones = computed(() =>
+    schoolId.value ? zones.value.filter((z: any) => String(z.schoolId || '') === String(schoolId.value)) : []);
 const buildings = ref<any[]>([]);
 const slots = ref<any[]>([]);
 const zoneId = ref('');
 const buildingId = ref('');
+/**
+ * 配送目标地址文本：校内地址由「学校 + 当前校区 + 当前楼栋」实时拼装，
+ * 下方切换校区/楼栋时立即同步（不能只显示地址簿里的旧地址文本）。
+ */
+const targetAddressText = computed(() => {
+    const a = selectedAddress.value;
+    if (isSchoolAddress.value) {
+        const zone = schoolZones.value.find((z: any) => String(z.id) === String(zoneId.value));
+        const building = buildings.value.find((b: any) => String(b.id) === String(buildingId.value));
+        const head = [schoolName.value, zone?.name, building?.name].filter(Boolean).join(' ');
+        const room = String(a?.streetLine1 || '').trim();
+        // 详细地址里可能写着旧校区/旧楼栋（如「本校区1号楼502」）：先去掉学校/分区/楼栋名，
+        // 再清掉任何「x号楼 / x栋」片段，只保留门牌号，避免切楼栋后残留「校本部 1号楼」
+        let rest = room;
+        const stripNames = [
+            schoolName.value,
+            ...zones.value.map((z: any) => String(z.name || '')),
+            ...buildings.value.map((b: any) => String(b.name || '')),
+        ].filter(Boolean);
+        stripNames.forEach((n: string) => { rest = rest.split(n).join(' '); });
+        rest = rest.replace(/[^\s，,；;]*号楼/g, ' ').replace(/[^\s，,；;]*栋/g, ' ');
+        rest = rest.replace(/\s+/g, ' ').trim();
+        return (head + (rest ? ' ' + rest : '')).trim();
+    }
+    if (!a) return '';
+    return [formatAddressText(a) || a.streetLine1, a.streetLine2].filter(Boolean).join(' ');
+});
+
+/** 商品行规格（变体选项名，如「大份 / 微辣」） */
+function lineOptionsText(l: any): string {
+    return (l?.productVariant?.options ?? []).map((o: any) => o?.name).filter(Boolean).join(' / ');
+}
+/** 商品图：订单行图缺失时依次回退变体图、商品主图，避免确认页出现空白图 */
+function lineImage(l: any): string {
+    return l?.featuredAsset?.preview
+        || l?.productVariant?.featuredAsset?.preview
+        || l?.productVariant?.product?.featuredAsset?.preview
+        || '';
+}
+/** 商品行加料（行内只存组名/选项名引用） */
+function lineAddonText(l: any): string {
+    const t = addonDisplayText(l?.customFields?.waimaiAddons);
+    return t ? locale.t('cart.lineAddon') + t : '';
+}
+/** 去购物车改数量（结算页数量只读，避免绕过起送价/优惠/时段校验） */
+function goCart() {
+    const pages = getCurrentPages();
+    const prev: any = pages[pages.length - 2];
+    if (prev?.route === 'pkg-order/pages/cart') { uni.navigateBack(); return; }
+    uni.navigateTo({ url: '/pkg-order/pages/cart' });
+}
 const slotId = ref<string | number>('');
 const slotDate = ref('');                        // 预约日期筛选（plan 3.1；''=尽快送）
 const zonesLoading = ref(false);
@@ -746,20 +872,15 @@ const feeTiers = ref<Array<{ minAmount: number; fee: number }>>([]); // 配送�
 const packingCfg = ref<{ enabled: boolean; mode: string; amount: number; cap: number | null; label: string | null }>
     ({ enabled: false, mode: 'perItem', amount: 0, cap: null, label: null });
 const promoText = ref('');                       // 店铺满减活动文案（promoText，解析「满X减Y」）
-// 校园收货地址：地址簿里的校园地址（分区/楼栋/门牌）+ 未选地址时的内联联系人信息
-const campusAddress = ref<any>(null);            // 选中/智能带出的校园地址（含 zoneName/buildingName/room）
-const campusAddressOptions = ref<any[]>([]);     // 地址簿中属于当前店铺的校园地址
-const showCampusPicker = ref(false);
-const campusPickSource = ref<'' | 'locate' | 'local' | 'default'>(''); // 智能预选来源
+// 校园收货地址：与快递共用同一份地址簿（省市区+详细地址），未选地址时内联填写
 const contactName = ref('');
 const contactPhone = ref('');
-const roomNo = ref('');
 // 店铺标识（menu 透传 cid/shop）：下单成功后写「常买商品」，并按渠道隔离记录
 const storeMeta = ref<{ channelId?: string; storeName?: string; channelToken?: string; routes?: string }>({});
 
-// checkout 可选路线（R1/R2/R3 保序）；R2 二期加入轮换
+// checkout 可选路线（R1/R2/R3 保序）；校内地址固定 R1（两段），校外地址固定 R3（单段），不开放手动切换
 const campusRouteOptions = computed(() => filterCampusRoutes(campusRoutes.value));
-const canSwitchRoute = computed(() => campusRouteOptions.value.length > 1);
+const canSwitchRoute = computed(() => false);
 const routeText = computed(() => {
     if (!campusRoutes.value.length) return locale.t('checkout.routeDefault');
     if (routeChoice.value === 'R1') return locale.t('checkout.routeR1');
@@ -830,138 +951,76 @@ async function loadStoreRoutes() {
     } catch (e) { /* 拉取失败保留 URL 兜底 */ }
 }
 
-/** 地址簿里的校园地址 → 结算页可选项：只保留分区/楼栋属于当前店铺的地址，并解析楼栋名与门牌 */
-async function loadCampusAddressOptions(): Promise<any[]> {
+/** 收货地址候选：优先「默认且已填省市区」的地址，其次任一带省市区的地址，最后才用老数据兜底 */
+function pickInitialAddress(): any {
     const list = customerAddresses.value || [];
-    const zonesNow = zones.value.length ? zones.value : await fetchZones().catch(() => []);
-    if (!zones.value.length) zones.value = zonesNow;
-    const zoneIds = Array.from(new Set(list.map((a: any) => a?.customFields?.zoneId).filter(Boolean))) as string[];
-    const buildingLists = await Promise.all(
-        zoneIds.map((zid: string) => zonesNow.some((z: any) => String(z.id) === String(zid))
-            ? fetchBuildings(zid).catch(() => [] as any[])
-            : Promise.resolve([] as any[])),
-    );
-    const allBuildings: any[] = buildingLists.flat();
-    campusAddressOptions.value = list
-        .filter((a: any) => a?.customFields?.zoneId && a?.customFields?.buildingId)
-        .map((a: any) => {
-            const zone = zonesNow.find((z: any) => String(z.id) === String(a.customFields.zoneId));
-            const building = allBuildings.find((b: any) => String(b.id) === String(a.customFields.buildingId));
-            if (!zone || !building) return null; // 跨店铺/已下架楼栋不展示，避免选了送不到
-            const prefix = `${zone.name}${building.name}`;
-            const room = String(a.streetLine1 || '').replace(prefix, '').trim();
-            return {
-                id: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber,
-                defaultShippingAddress: !!a.defaultShippingAddress,
-                zoneId: String(zone.id), buildingId: String(building.id),
-                zoneName: zone.name, buildingName: building.name, room,
-                _streetLine1: a.streetLine1 || '',
-                _text: `${zone.name} ${building.name}${room ? ' ' + room : ''}`,
-            };
-        })
-        .filter(Boolean) as any[];
-    return campusAddressOptions.value;
+    const usable = (a: any) => !!a?.province && !!a?.city && a.province !== locale.t('checkout.campusProvince');
+    return list.find((a: any) => a.defaultShippingAddress && usable(a))
+        || list.find(usable)
+        || list.find((a: any) => a.defaultShippingAddress)
+        || list[0]
+        || null;
 }
 
-const campusAddressText = computed(() => {
-    const a = campusAddress.value;
-    if (!a) return '';
-    return `${a.zoneName || ''} ${a.buildingName || ''}${a.room ? ' ' + a.room : ''}`.trim();
-});
-
-const campusPickSourceText = computed(() => {
-    if (!campusAddress.value) return '';
-    if (campusPickSource.value === 'locate') return locale.t('checkout.srcLocate');
-    if (campusPickSource.value === 'local') return locale.t('checkout.srcLocal');
-    if (campusPickSource.value === 'default') return locale.t('checkout.srcDefault');
-    return '';
-});
-
-/** 选中地址：同步分区/楼栋 chip 与联系人、电话、门牌 */
-async function chooseCampusAddress(a: any, source: '' | 'locate' | 'local' | 'default' = '') {
-    showCampusPicker.value = false;
-    campusAddress.value = a;
-    campusPickSource.value = source;
-    contactName.value = a.fullName || contactName.value;
-    contactPhone.value = a.phoneNumber || contactPhone.value;
-    roomNo.value = a.room || '';
-    if (String(zoneId.value) !== String(a.zoneId)) {
-        zoneId.value = a.zoneId;
-        try { buildings.value = await fetchBuildings(a.zoneId); } catch { buildings.value = []; }
-    }
-    buildingId.value = a.buildingId;
-    saveTargetOptions();
-}
-
-async function openCampusPicker() {
-    await loadCampusAddressOptions();
-    showCampusPicker.value = true;
-}
-
-/** 编辑/新增校园地址：跳地址簿编辑页（支持选分区楼栋、门牌、定位识别） */
-function editCampusAddress(a: any) {
-    showCampusPicker.value = false;
-    uni.setStorageSync('address_edit_options', {
-        addressId: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber,
-        zoneId: a.zoneId, buildingId: a.buildingId, room: a.room,
-        defaultShipping: a.defaultShippingAddress,
-    });
-    uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
-}
-
-function goNewCampusAddress() {
-    showCampusPicker.value = false;
-    uni.removeStorageSync('address_edit_options');
-    uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
-}
-
-async function setCampusDefault(a: any) {
-    try {
-        await updateCustomerAddress({
-            id: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber || '',
-            streetLine1: a._streetLine1 || a._text,
-            zoneId: a.zoneId, buildingId: a.buildingId, defaultShipping: true,
-        });
-        uni.showToast({ title: locale.t('checkout.setDefaultOk'), icon: 'success' });
-        await refreshCampusAddresses();
-    } catch (e: any) { uni.showToast({ title: e?.message || locale.t('checkout.opFail'), icon: 'none' }); }
-}
-
-/** 地址编辑页返回后重拉顾客地址：新增/改楼栋即时同步到卡片与可选项 */
+/** 地址编辑页返回后重拉顾客地址：新增/修改即时同步到收货卡片；已选地址按 id 刷新 */
 async function refreshCampusAddresses() {
     try {
         const cust: any = await getActiveCustomer();
         customerAddresses.value = cust?.activeCustomer?.addresses || [];
-        const options = await loadCampusAddressOptions();
-        if (campusAddress.value) {
-            const same = options.find((o: any) => String(o.id) === String(campusAddress.value.id));
-            campusAddress.value = same || null;
-            if (same) roomNo.value = same.room;
+        // 地址编辑页保存后回传：优先选中「刚新增/刚编辑」的地址（否则会停留在旧地址，需手动切换）
+        const saved: any = uni.getStorageSync('address_edit_result');
+        if (saved?.addressId) {
+            uni.removeStorageSync('address_edit_result');
+            // 5 分钟内的保存结果才自动选中，避免很久之后进结算页被旧结果顶掉当前地址
+            const fresh = Date.now() - Number(saved.at || 0) < 5 * 60 * 1000;
+            const hit = fresh ? customerAddresses.value.find((a: any) => String(a.id) === String(saved.addressId)) : null;
+            if (hit) {
+                selectedAddress.value = hit;
+                contactName.value = hit.fullName || contactName.value;
+                contactPhone.value = hit.phoneNumber || contactPhone.value;
+            }
         }
-        return options;
-    } catch { return campusAddressOptions.value; }
+        if (selectedAddress.value) {
+            const same = customerAddresses.value.find((a: any) => String(a.id) === String(selectedAddress.value.id));
+            selectedAddress.value = same || null;
+        }
+        if (!selectedAddress.value) selectedAddress.value = pickInitialAddress();
+        // 地址编辑页补充/取消学校后：重算校内/校外分流（学校或校区变化才重置，避免覆盖用户手动选的楼栋）
+        const nextSchool = resolveAddressSchool();
+        const nextZone = String(selectedAddress.value?.customFields?.zoneId || '');
+        if (nextSchool !== schoolId.value || (nextSchool && nextZone && nextZone !== String(zoneId.value))) {
+            await applyAddressSchool();
+        }
+    } catch { /* 保留现有列表 */ }
 }
 
-/** 原「默认地址提示条」已升级为地址卡片：保留该函数兼容历史调用（不再使用） */
+function goNewCampusAddress() {
+    uni.removeStorageSync('address_edit_options');
+    uni.removeStorageSync('address_edit_result');
+    uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
+}
 
+/**
+ * 切校区：楼栋必须按「当前店铺渠道」重新拉（渠道 token 已复位成默认渠道时会拉到空列表）；
+ * 楼栋选择优先级：原楼栋仍在新校区 → 地址里的楼栋 → 新校区首个楼栋，
+ * 这样从 A 区切回校本部时能恢复地址里的 1 号楼，而不是空着。
+ */
 async function chooseZone(z: any) {
     zoneId.value = z.id;
-    buildingId.value = '';
-    // 手动改分区 → 退出「整条地址」模式，门牌与联系人保留让用户微调
-    campusAddress.value = null;
-    campusPickSource.value = '';
+    const prev = buildingId.value;
     try {
-        buildings.value = await fetchBuildings(z.id);
-        if (buildings.value.length) buildingId.value = buildings.value[0].id;
+        buildings.value = await fetchBuildings(z.id, currentChannelToken.value);
     } catch (e) { buildings.value = []; }
+    const prevHit = buildings.value.find((b: any) => String(b.id) === String(prev));
+    const addrBuilding = selectedAddress.value?.customFields?.buildingId;
+    const addrHit = buildings.value.find((b: any) => String(b.id) === String(addrBuilding));
+    buildingId.value = prevHit?.id ?? addrHit?.id ?? buildings.value[0]?.id ?? '';
     saveTargetOptions();
 }
 
-/** 手动改楼栋：退出「整条地址」模式（原地址门牌不再适用），保留联系人/电话继续填写门牌 */
+/** 手动改楼栋：只换校内配送点，收货地址（省市区/详细地址）保持不变 */
 function pickBuilding(b: any) {
     buildingId.value = b.id;
-    campusAddress.value = null;
-    campusPickSource.value = '';
 }
 
 // ── 配送楼栋本地偏好（首页快捷切换用；zone/building 仍须属于当前店铺才生效） ──
@@ -985,7 +1044,7 @@ async function locateNearestCampusTarget(): Promise<{ zoneId: string; buildingId
     try {
         const pos = await getCurrentPosition();
         if (!pos) return null;
-        const all = await fetchBuildings();
+        const all = await fetchBuildings(undefined, currentChannelToken.value);
         let best: { zoneId: string; buildingId: string; distance: number } | null = null;
         for (const b of all) {
             const d = distanceMeters(pos, b);
@@ -1031,61 +1090,137 @@ function saveNearestTarget(target: { zoneId: string; buildingId: string }) {
 async function loadCampusData() {
     zonesLoading.value = true;
     try {
-        zones.value = await fetchZones();
+        const [zoneList, schoolList] = await Promise.all([
+            fetchZones(currentChannelToken.value),
+            fetchSchools(currentChannelToken.value).catch(() => []),
+        ]);
+        zones.value = zoneList;
+        schools.value = schoolList;
         if (zones.value.length) {
-            // 智能预选：定位就近楼栋 → 本机最近使用 → 地址簿默认地址 → 第一分区首楼
-            await loadCampusAddressOptions();
-            const nearest = await locateNearestCampusTarget();
-            const local = readLocalJSON('delivery_target');
-            const localZone = local?.zoneId
-                ? zones.value.find((z: any) => String(z.id) === String(local.zoneId))
-                : null;
-            // 命中地址簿里的同一楼栋地址时，直接用整条地址（带联系人与门牌）
-            const optionOf = (zid?: string, bid?: string) => campusAddressOptions.value.find(
-                (o: any) => String(o.zoneId) === String(zid) && String(o.buildingId) === String(bid));
-            const defaultOption = campusAddressOptions.value.find((o: any) => o.defaultShippingAddress);
-            const smart = nearest
-                ? { zoneId: nearest.zoneId, buildingId: nearest.buildingId, source: 'locate' as const }
-                : localZone && local?.buildingId
-                    ? { zoneId: String(local.zoneId), buildingId: String(local.buildingId), source: 'local' as const }
-                    : defaultOption
-                        ? { zoneId: defaultOption.zoneId, buildingId: defaultOption.buildingId, source: 'default' as const }
-                        : null;
-            const target = smart
-                ? zones.value.find((z: any) => String(z.id) === String(smart.zoneId))
-                : zones.value[0];
-            if (target) await chooseZone(target);
-            if (smart && buildings.value.some((b: any) => String(b.id) === String(smart.buildingId))) {
-                buildingId.value = smart.buildingId; // chooseZone 默认选首楼，纠正回就近/偏好/默认地址楼栋
-                const hit = optionOf(smart.zoneId, smart.buildingId);
-                if (hit) {
-                    await chooseCampusAddress(hit, smart.source);
-                } else {
-                    campusPickSource.value = smart.source;
+            // 收货地址：外卖与快递共用同一份地址簿，优先默认且已填省市区的地址
+            await reloadCustomerAddresses();
+            if (!selectedAddress.value) {
+                selectedAddress.value = pickInitialAddress();
+                if (selectedAddress.value) {
+                    contactName.value = selectedAddress.value.fullName || contactName.value;
+                    contactPhone.value = selectedAddress.value.phoneNumber || contactPhone.value;
                 }
-                if (smart.source === 'locate') saveNearestTarget({ zoneId: smart.zoneId, buildingId: smart.buildingId });
             }
-            await sortBuildingsByDistance();
+            // 校内/校外分流：地址挂了学校才允许改校区/楼栋并走 R1 两段；否则按省市区直送（R3）
+            schoolId.value = resolveAddressSchool();
+            inlineSchoolId.value = schoolId.value;
+            if (!schoolId.value) {
+                zoneId.value = '';
+                buildingId.value = '';
+                buildings.value = [];
+                routeChoice.value = 'R3';
+            } else {
+                // 校内配送点：地址里的楼栋 → 定位就近 → 本机偏好 → 学校首个校区首楼
+                const nearest = await locateNearestCampusTarget();
+                const local = readLocalJSON('delivery_target');
+                const addrZone = selectedAddress.value?.customFields?.zoneId;
+                const addrBuilding = selectedAddress.value?.customFields?.buildingId;
+                const inSchool = (zid: any) => schoolZones.value.some((z: any) => String(z.id) === String(zid));
+                const target = addrZone && addrBuilding && inSchool(addrZone)
+                    ? { zoneId: String(addrZone), buildingId: String(addrBuilding), source: 'default' as const }
+                    : nearest && inSchool(nearest.zoneId)
+                        ? { zoneId: nearest.zoneId, buildingId: nearest.buildingId, source: 'locate' as const }
+                        : local?.zoneId && local?.buildingId && inSchool(local.zoneId)
+                            ? { zoneId: String(local.zoneId), buildingId: String(local.buildingId), source: 'local' as const }
+                            : null;
+                const zone = target
+                    ? schoolZones.value.find((z: any) => String(z.id) === String(target.zoneId))
+                    : schoolZones.value[0];
+                if (zone) await chooseZone(zone);
+                if (target && buildings.value.some((b: any) => String(b.id) === String(target.buildingId))) {
+                    buildingId.value = target.buildingId; // chooseZone 默认选首楼，纠正回地址/就近/偏好楼栋
+                    if (target.source === 'locate') saveNearestTarget({ zoneId: target.zoneId, buildingId: target.buildingId });
+                }
+                await sortBuildingsByDistance();
+                routeChoice.value = 'R1';
+            }
         }
-        slots.value = await fetchSlots();
+        slots.value = await fetchSlots(currentChannelToken.value);
     } catch (e) { zones.value = []; }
     zonesLoading.value = false;
 }
 
+/** 地址所属学校：显式 schoolId 优先；老地址按已有分区反推（分区已挂学校即视为校内地址） */
+function resolveAddressSchool(): string {
+    const a = selectedAddress.value;
+    const explicit = a?.customFields?.schoolId;
+    if (explicit) return String(explicit);
+    const zid = a?.customFields?.zoneId;
+    if (zid) {
+        const z = zones.value.find((x: any) => String(x.id) === String(zid));
+        if (z?.schoolId) return String(z.schoolId);
+    }
+    return '';
+}
+
+/** 切换地址后重算学校与默认配送点：校内走 R1（校区+楼栋），校外走 R3（省市区直送） */
+async function applyAddressSchool() {
+    schoolId.value = resolveAddressSchool();
+    // 有已存地址时以内联学校行也回显地址所属学校，避免两处学校不一致
+    inlineSchoolId.value = schoolId.value;
+    if (!schoolId.value) {
+        zoneId.value = '';
+        buildingId.value = '';
+        buildings.value = [];
+        routeChoice.value = 'R3';
+        return;
+    }
+    const addrZone = selectedAddress.value?.customFields?.zoneId;
+    const addrBuilding = selectedAddress.value?.customFields?.buildingId;
+    const preferred = schoolZones.value.find((z: any) => String(z.id) === String(addrZone)) || schoolZones.value[0];
+    if (preferred) await chooseZone(preferred);
+    if (addrBuilding && buildings.value.some((b: any) => String(b.id) === String(addrBuilding))) {
+        buildingId.value = addrBuilding;
+    }
+    routeChoice.value = 'R1';
+}
+
 async function saveCampusTarget(): Promise<boolean> {
-    let zone = zones.value.find((z: any) => String(z.id) === String(zoneId.value));
-    let building = buildings.value.find((b: any) => String(b.id) === String(buildingId.value));
-    if (!zone || !building) {
+    const school = isSchoolAddress.value;
+    const zone = school ? schoolZones.value.find((z: any) => String(z.id) === String(zoneId.value)) : null;
+    const building = school ? buildings.value.find((b: any) => String(b.id) === String(buildingId.value)) : null;
+    if (school && (!zone || !building)) {
         ui.showToast(locale.t('checkout.buildingRequired'));
         return false;
     }
-    // 收货信息必填：缺联系人/电话/门牌骑手无法交付（历史单曾因未采集而这些字段为空）
-    if (!contactName.value.trim() || !contactPhone.value.trim()) {
+    // 收货信息：地址簿地址优先，没有地址时用内联表单（省市区 + 详细地址）
+    const addr = selectedAddress.value;
+    const fullName = String(addr?.fullName || contactName.value || '').trim();
+    const phoneNumber = String(addr?.phoneNumber || contactPhone.value || '').trim();
+    const province = String(addr?.province || address.value.province || '').trim();
+    const city = String(addr?.city || address.value.city || '').trim();
+    const district = String(addr?.customFields?.district || address.value.district || '').trim();
+    const detail = String(addr?.streetLine1 || address.value.streetLine1 || '').trim();
+    if (!fullName || !phoneNumber) {
         ui.showToast(locale.t('checkout.contactRequired'));
         return false;
     }
-    if (!roomNo.value.trim()) {
+    if (!detail) {
         ui.showToast(locale.t('checkout.roomRequired'));
+        return false;
+    }
+    // 外卖地址必须带省市区（老数据只有「校内配送/A区」占位时，直接带去地址编辑页补全）
+    if (!province || !city || province === locale.t('checkout.campusProvince')) {
+        ui.showToast(locale.t('checkout.addrIncomplete'));
+        if (addr) {
+            uni.setStorageSync('address_edit_options', {
+                addressId: addr.id, fullName: addr.fullName, phoneNumber: addr.phoneNumber,
+                province: addr.province === locale.t('checkout.campusProvince') ? '' : addr.province || '',
+                city: addr.city || '', district: addr.customFields?.district || '',
+                detail: addr.streetLine1 || '',
+                schoolId: addr.customFields?.schoolId || '',
+                zoneId: addr.customFields?.zoneId || '', buildingId: addr.customFields?.buildingId || '',
+                defaultShipping: !!addr.defaultShippingAddress,
+            });
+            setTimeout(() => uni.navigateTo({ url: '/pkg-user/pages/address-edit' }), 400);
+        } else {
+            openRegionPicker('inline');
+        }
         return false;
     }
     // 选了预约日期但没选具体时段 → 提示补全（或切回尽快送）
@@ -1093,31 +1228,40 @@ async function saveCampusTarget(): Promise<boolean> {
         ui.showToast(locale.t('checkout.slotRequired'));
         return false;
     }
+    // 校内地址：校区+楼栋（两段接力 R1）；校外地址：不带校区/楼栋，只落标准地址文本（单段直送 R3）
+    // 显式带店铺渠道 token：否则全局 tenant 被复位成默认渠道时会报「分区不属于当前店铺」
     await setDeliveryTarget({
-        zoneId: zoneId.value,
-        buildingId: buildingId.value,
-        route: routeChoice.value,
+        zoneId: school ? zoneId.value : null,
+        buildingId: school ? buildingId.value : null,
+        route: school ? 'R1' : 'R3',
         slotId: slotId.value ? Number(slotId.value) : undefined,
-    });
-    // 校园单也写完整收货地址（分区 楼栋 + 门牌），骑手端/后台无需改造即可看到交付点
+        detail: school ? '' : [province, city, district, detail].filter(Boolean).join(' '),
+        // 校外单：带上顾客标注的送达坐标（未标注传 null，骑手端会提示只能送到门口）
+        lat: school ? null : markLat.value,
+        lng: school ? null : markLng.value,
+    }, currentChannelToken.value);
+    // 校园单也写完整收货地址：省市区 + 详细地址（与快递同构），校内地址再附校区/楼栋作为配送点快照
+    const campusPoint = zone && building ? `${zone.name}${building.name}` : '';
     await setOrderShippingAddress({
-        fullName: contactName.value.trim(),
-        phoneNumber: contactPhone.value.trim(),
-        streetLine1: `${zone.name} ${building.name}`,
-        streetLine2: roomNo.value.trim(),
-        city: zone.name,
-        province: locale.t('checkout.campusProvince'),
+        fullName,
+        phoneNumber,
+        province,
+        city,
+        streetLine1: [district, detail].filter(Boolean).join(' '),
+        streetLine2: campusPoint,
         countryCode: 'CN',
     });
-    // 落本地偏好：首页「当前配送楼栋」条与快捷切换复用
-    uni.setStorageSync('delivery_target', JSON.stringify({
-        zoneId: String(zoneId.value),
-        zoneName: zone?.name ?? '',
-        buildingId: String(buildingId.value),
-        buildingName: building?.name ?? '',
-        at: Date.now(),
-    }));
-    saveTargetOptions();
+    // 落本地偏好：首页「当前配送楼栋」条与快捷切换复用（校外地址不覆盖校内偏好）
+    if (school && zone && building) {
+        uni.setStorageSync('delivery_target', JSON.stringify({
+            zoneId: String(zoneId.value),
+            zoneName: zone.name ?? '',
+            buildingId: String(buildingId.value),
+            buildingName: building.name ?? '',
+            at: Date.now(),
+        }));
+        saveTargetOptions();
+    }
     return true;
 }
 
@@ -1245,10 +1389,20 @@ const addonFeeEstimateFen = computed(() => {
 const addonFeeFen = computed(() => Math.max(packedAddonFeeFromOrder.value, addonFeeEstimateFen.value));
 const showAddonFee = computed(() => addonFeeFen.value > 0);
 const addonFeeLabel = computed(() => locale.t('checkout.addonFee'));
-/** 应付合计（分）：order.totalWithTax 未含尚未落账的打包费/加料费时补上预估值，避免页面金额低于实付 */
+/** 应付合计（分）：order.totalWithTax 未含尚未落账的打包费/加料费时补上预估值，避免页面金额低于实付。
+ *  校园配送在提交前 shippingWithTax 仍为 0（运费要等 fulfillmentRoute 落库才出价），
+ *  这里用分区实时运费预估补上，保证「应付」与提交后收银台金额一致。 */
+const pendingShipFen = computed(() => {
+    const actual = Number((cart.order as any)?.shippingWithTax || 0);
+    if (activeTab.value !== 'campus') return 0;
+    if (actual > 0) return 0;
+    if (!campusRouteSel.value || freeShipOn.value) return 0;
+    return Number(selectedZoneFeeFen.value || 0);
+});
 const payableFen = computed(() => {
     const total = Number((cart.order as any)?.totalWithTax || 0);
     return total
+        + pendingShipFen.value
         + Math.max(0, packingFeeFen.value - packedFeeFromOrder.value)
         + Math.max(0, addonFeeFen.value - packedAddonFeeFromOrder.value);
 });
@@ -1270,8 +1424,11 @@ const freeShipShortFen = computed(() => {
     if (!campusRouteSel.value || freeShipFen.value == null || freeShipFen.value <= 0) return 0;
     return goodsFen.value < freeShipFen.value ? freeShipFen.value - goodsFen.value : 0;
 });
-// 运费行展示值：校园 R1/R3 提交前未出价（shippingWithTax=0），有分区时预显示分区运费
+// 运费行展示值：已出价（shippingWithTax>0）用订单实价；校园提交前未出价则用分区运费预估，
+// 与「应付」里的 pendingShipFen 同口径，避免两处金额不一致
 const shipDisplayYuan = computed(() => {
+    const actual = Number((cart.order as any)?.shippingWithTax || 0);
+    if (actual > 0) return (actual / 100).toFixed(2);
     if (campusRouteSel.value && selectedZoneFeeFen.value != null && !freeShipOn.value) {
         return (selectedZoneFeeFen.value / 100).toFixed(2);
     }
@@ -1364,19 +1521,21 @@ const shippingTabs = computed(() => {
 });
 
 function getPaymentIcon(code: string): string {
-    const icons: Record<string, string> = { 'wechatpay': '💳', 'alipay': '💰', 'cod': '📦', 'balance-pay': '💵', 'aggregate-pay': '🧾' };
-    return icons[code] || '💳';
+    const c = String(code || '');
+    if (c.startsWith('wechatpay')) return '💳';
+    const icons: Record<string, string> = { 'alipay': '💰', 'cod': '📦', 'cash-on-delivery': '📦', 'balance-pay': '💵', 'aggregate-pay': '🧾' };
+    return icons[c] || '💳';
 }
 
-// PM 展示名：管理端 name 缺失或为原始 code 时按内置文案兜底（extra PM 如 wechatpay-yourbao-h5）
+// PM 展示名：管理端 name 缺失或为原始 code 时按内置文案兜底（微信档案 wechatpay-mp / wechatpay-h5、货到付款 cash-on-delivery）
 function getPaymentName(pm: any): string {
     if (pm.name && pm.name !== pm.code) return pm.name;
-    const labelKeys: Record<string, string> = {
-        'wechatpay': 'payWechat', 'wechatpay-yourbao-h5': 'payWechat', 'alipay': 'payAlipay',
-        'cod': 'payCod', 'balance-pay': 'payBalance', 'aggregate-pay': 'payAggregate',
-    };
-    const k = labelKeys[pm.code];
-    return k ? locale.t(`checkout.${k}`) : pm.code;
+    const c = String(pm?.code || '');
+    if (c.startsWith('wechatpay')) return locale.t('checkout.payWechat');
+    if (c === 'cod' || c === 'cash-on-delivery') return locale.t('checkout.payCod');
+    const labelKeys: Record<string, string> = { 'alipay': 'payAlipay', 'balance-pay': 'payBalance', 'aggregate-pay': 'payAggregate' };
+    const k = labelKeys[c];
+    return k ? locale.t(`checkout.${k}`) : c;
 }
 
 function categorizeShipping(sm: any): ShippingCategory {
@@ -1486,14 +1645,6 @@ function onRegionConfirm(region: { province: string; city: string; district: str
     form.district = region.district;
 }
 
-// 合并区+详细地址为 streetLine1（发送给后端时使用）
-function buildStreetLine1(form: any): string {
-    if (form.district) {
-        return `${form.district} ${form.streetLine1}`.trim();
-    }
-    return form.streetLine1;
-}
-
 // 重新加载客户地址列表
 async function reloadCustomerAddresses() {
     try {
@@ -1505,21 +1656,41 @@ async function reloadCustomerAddresses() {
 // 选择地址（点击列表项）
 function chooseAddress(addr: any) {
     selectedAddress.value = addr;
+    // 换收货地址后旧的送达标点失效：必须重新标点，避免把骑手导到上一个地址
+    markLat.value = null;
+    markLng.value = null;
     showAddressPicker.value = false;
+    void applyAddressSchool();
 }
 
-// 打开新增地址表单
+// 新增/编辑地址统一走地址编辑页：只有该页支持学校→校区→楼栋（校园配送方案必需），
+// 弹窗只收姓名/电话/地址，编辑校园地址时会把学校/校区/楼栋丢掉。
 function openAddForm() {
-    editingAddressId.value = '';
-    addressForm.value = emptyAddressForm();
-    showAddressForm.value = true;
+    showAddressPicker.value = false;
+    showAddressForm.value = false;
+    uni.removeStorageSync('address_edit_options');
+    uni.removeStorageSync('address_edit_result');
+    uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
 }
 
-// 打开编辑地址表单
+// 打开编辑地址：带上学校/校区/楼栋等完整信息，编辑页原样回显
 function openEditForm(addr: any) {
-    editingAddressId.value = addr.id;
-    addressForm.value = { ...addr, countryCode: addr.country?.code || 'CN', defaultShippingAddress: !!addr.defaultShippingAddress };
-    showAddressForm.value = true;
+    showAddressPicker.value = false;
+    showAddressForm.value = false;
+    uni.setStorageSync('address_edit_options', {
+        addressId: addr.id,
+        fullName: addr.fullName,
+        phoneNumber: addr.phoneNumber,
+        province: addr.province === locale.t('checkout.campusProvince') ? '' : addr.province || '',
+        city: addr.city || '',
+        district: addr.customFields?.district || '',
+        detail: addr.streetLine1 || '',
+        schoolId: addr.customFields?.schoolId || '',
+        zoneId: addr.customFields?.zoneId || '',
+        buildingId: addr.customFields?.buildingId || '',
+        defaultShipping: !!addr.defaultShippingAddress,
+    });
+    uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
 }
 
 // 保存地址表单（新增或编辑）
@@ -1530,7 +1701,7 @@ async function saveAddressForm() {
     }
     try {
         ui.showLoading();
-        const payload = { ...addressForm.value, streetLine1: buildStreetLine1(addressForm.value) };
+        const payload = { ...addressForm.value };
         if (editingAddressId.value) {
             await updateCustomerAddress({ id: editingAddressId.value, ...payload });
         } else {
@@ -1551,7 +1722,7 @@ async function saveNewAddress() {
     }
     try {
         ui.showLoading();
-        const res: any = await createCustomerAddress({ ...address.value, streetLine1: buildStreetLine1(address.value) });
+        const res: any = await createCustomerAddress({ ...address.value });
         const newId = res?.createCustomerAddress?.id;
         await reloadCustomerAddresses();
         if (newId) {
@@ -1808,7 +1979,7 @@ onMounted(async () => {
         const custRes: any = await getActiveCustomer();
         customerAddresses.value = custRes.activeCustomer?.addresses || [];
         custFields = custRes.activeCustomer?.customFields;
-        if (customerAddresses.value.length > 0) { selectedAddress.value = customerAddresses.value.find((a: any) => a.defaultShippingAddress) || customerAddresses.value[0]; }
+        if (customerAddresses.value.length > 0) selectedAddress.value = pickInitialAddress();
         // 校园单联系人/电话预填：默认地址 → 顾客资料，避免每次手填
         const firstAddr = customerAddresses.value.find((a: any) => a.defaultShippingAddress) || customerAddresses.value[0];
         contactName.value = firstAddr?.fullName || `${custRes.activeCustomer?.firstName || ''}${custRes.activeCustomer?.lastName || ''}`.trim();
@@ -1830,32 +2001,25 @@ onMounted(async () => {
         const [shipRes, payRes]: any = await Promise.all([getEligibleShippingMethods(), getEligiblePaymentMethods()]);
         shippingMethods.value = shipRes.eligibleShippingMethods || [];
 
-        // 支付方式
+        // 外卖只支持两种支付方式：微信支付（兜底）+ 货到付款。
+        // 后台配置的其它支付方式（余额/支付宝/多套微信档案）不再全量展示；
+        // 未配置支付档案的方法 isEligible=false，已在上一步过滤掉。
         const payList = (payRes.eligiblePaymentMethods || []).filter((p: any) => p.isEligible);
-        // H5（yourbao 站专属）：微信 PM 只保留本站公众号 JSAPI 方法——
-        // wechatpay 为小程序专用（公众号内 appid 不匹配），wechatpay-youshop-jsapi 为他站公众号
+        const codMethod = payList.find((p: any) => String(p.code) === 'cash-on-delivery') || null;
+        // 微信兜底：外卖统一走「公众号 JSAPI」档案（wechatpay-jsapi），不再使用 H5 支付产品；
+        // 小程序端走 wechatpay(-mp)。其余档案与其它支付方式一律不展示。
         // #ifdef H5
-        const visiblePayList = payList.filter((p: any) => p.code === 'wechatpay-yourbao-h5' || !p.code.includes('wechatpay'));
+        const wxMethods = payList.filter((p: any) => String(p.code).startsWith('wechatpay'));
+        const wxPreferred = wxMethods.find((p: any) => ['wechatpay-jsapi', 'wechatpay'].includes(String(p.code))) || null;
         // #endif
         // #ifndef H5
-        const visiblePayList = payList;
+        const wxMethods = payList.filter((p: any) => /^wechatpay(-mp)?$/.test(String(p.code)));
+        const wxPreferred = wxMethods[0] || null;
         // #endif
-        const seen = new Set<string>();
-        paymentMethods.value = visiblePayList.filter((p: any) => {
-            if (seen.has(p.code)) return false;
-            seen.add(p.code);
-            return true;
-        });
+        paymentMethods.value = [wxPreferred, codMethod].filter(Boolean) as any[];
         if (paymentMethods.value.length > 0) {
-            // H5（yourbao 站专属）默认选中公众号 JSAPI PM，避免同名/多微信 PM 时默认选错；
-            // 小程序端保持列表首位
-            // #ifdef H5
-            const preferred = paymentMethods.value.find((p: any) => p.code === 'wechatpay-yourbao-h5') || paymentMethods.value[0];
-            // #endif
-            // #ifndef H5
-            const preferred = paymentMethods.value[0];
-            // #endif
-            selectedPayment.value = preferred.code;
+            // 默认优先微信（兜底主通道），未配置微信档案时退回货到付款
+            selectedPayment.value = (wxPreferred || codMethod).code;
         }
         // 默认选中第一个 Tab（校园配送恒置首）
         if (shippingTabs.value.length > 0) {
@@ -1891,21 +2055,32 @@ async function prepareOrderAddressAndShipping(): Promise<boolean> {
         return true;
     }
     if (shippingCategory.value === 'shipping') {
-        // 邮寄方式：设置收货地址
+        // 邮寄方式：设置收货地址（省市区+详细地址；订单地址无 district 列，区县并入 streetLine1）
         if (!selectedAddress.value) {
             // 没有已选地址，尝试用内嵌表单数据
             if (!address.value.fullName || !address.value.phoneNumber || !address.value.streetLine1) {
                 ui.showToast(locale.t('checkout.addrRequired'));
                 return false;
             }
-            await setOrderShippingAddress({ ...address.value, streetLine1: buildStreetLine1(address.value) });
+            await setOrderShippingAddress({
+                fullName: address.value.fullName,
+                phoneNumber: address.value.phoneNumber,
+                province: address.value.province,
+                city: address.value.city,
+                streetLine1: [address.value.district, address.value.streetLine1].filter(Boolean).join(' '),
+                streetLine2: address.value.streetLine2 || '',
+                postalCode: address.value.postalCode || '',
+                countryCode: 'CN',
+            });
         } else {
             // 已有地址，传 id 让后端关联
             await setOrderShippingAddress({
                 id: selectedAddress.value.id,
                 fullName: selectedAddress.value.fullName,
                 phoneNumber: selectedAddress.value.phoneNumber,
-                streetLine1: selectedAddress.value.streetLine1,
+                streetLine1: [selectedAddress.value.customFields?.district, selectedAddress.value.streetLine1]
+                    .filter(Boolean)
+                    .join(' '),
                 streetLine2: selectedAddress.value.streetLine2 || '',
                 city: selectedAddress.value.city,
                 province: selectedAddress.value.province,
@@ -1953,29 +2128,99 @@ async function pollOrderSettled(code: string): Promise<boolean> {
 }
 
 /**
+ * 支付方式 code → 平台支付处理器：后台档案 code 可能是 wechatpay-mp / wechatpay-h5 / cash-on-delivery，
+ * 处理器只认 wechatpay / cod，这里统一归一，避免「未知支付方式」。
+ */
+function toPlatformPayMethod(code: string): PaymentMethod {
+    const c = String(code || '');
+    if (c === 'cash-on-delivery' || c === 'cod') return 'cod';
+    if (c.startsWith('wechatpay')) return 'wechatpay';
+    return c as PaymentMethod;
+}
+
+/** 是否微信内置浏览器（H5）：公众号 JSAPI 只能在微信内调起 */
+function isWechatBrowser(): boolean {
+    // #ifdef H5
+    return typeof navigator !== 'undefined' && /MicroMessenger/i.test(navigator.userAgent || '');
+    // #endif
+    // #ifndef H5
+    return false;
+    // #endif
+}
+
+/** openid 相关失败（缺失 / 与 appid 不匹配 / 失效）：重置 C 端微信登录，重新授权生成新 openid */
+function isOpenidError(msg: string): boolean {
+    return /openid/i.test(String(msg || ''));
+}
+
+// 正在重置微信登录：跳登录页重新授权中，避免再叠加「支付未完成」提示
+const reauthing = ref(false);
+
+/** 重置 C 端微信登录并回到结算页：清登录态 → 登录页自动走公众号 snsapi_base 授权，回调后写入新 openid */
+function reauthWechatLogin() {
+    if (reauthing.value) return;
+    reauthing.value = true;
+    authStore.logout();
+    uni.showToast({ title: locale.t('checkout.wechatReauth'), icon: 'none', duration: 1800 });
+    setTimeout(() => {
+        uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pkg-order/pages/checkout') });
+    }, 900);
+}
+
+/**
  * 对当前 active order 提交支付
  * 返回 { code, status }：success=已确认结算 / pending=已调起待回调确认（处理中）
  * / unpaid=轮询超时后确认仍未支付 / fail=用户取消或提交失败
  */
 async function payCurrentOrder(method: string): Promise<{ code: string; status: 'success' | 'pending' | 'unpaid' | 'fail' }> {
+    const platformMethod = toPlatformPayMethod(method);
     // Build payment metadata (wechatpay JSAPI requires openid)
     const paymentMetadata: Record<string, any> = {};
-    if (method === 'wechatpay') {
-        const openid = uni.getStorageSync('auth_openid');
+    if (platformMethod === 'wechatpay') {
+        // 公众号内 JSAPI 的 openid 由微信网页授权登录写入 customer.customFields.wechatOpenid
+        let openid = uni.getStorageSync('auth_openid');
+        if (!openid) {
+            try {
+                const cust = await getActiveCustomer();
+                const cf = cust?.activeCustomer?.customFields || {};
+                openid = cf.wechatOpenid || cf.wechatMiniOpenid || '';
+            } catch { /* 取不到 openid 交给后端报错 */ }
+        }
+        // #ifdef H5
+        if (!openid) {
+            // 微信内：openid 缺失直接重置微信登录重新授权；微信外：JSAPI 无法调起，明确提示
+            if (isWechatBrowser()) {
+                reauthWechatLogin();
+                return { code: '', status: 'fail' };
+            }
+            throw new Error(locale.t('checkout.wechatOnlyInWechat'));
+        }
+        // #endif
         if (openid) paymentMetadata.openid = openid;
     }
     // Add payment
     const payRes: any = await addPaymentToOrder(method, paymentMetadata);
     const order = payRes.addPaymentToOrder;
-    // PM 拒单（如微信 openid 校验失败）返回 ErrorResult——直接上抛透出后端错误信息
-    if (order?.errorCode) throw new Error(order.message || locale.t('checkout.payFail'));
+    // PM 拒单（如微信 openid 校验失败）返回 ErrorResult——openid 类错误先重置微信授权再回来重试
+    if (order?.errorCode) {
+        // #ifdef H5
+        if (platformMethod === 'wechatpay' && isOpenidError(order.message)) {
+            if (isWechatBrowser()) {
+                reauthWechatLogin();
+                return { code: '', status: 'fail' };
+            }
+            throw new Error(locale.t('checkout.wechatOnlyInWechat'));
+        }
+        // #endif
+        throw new Error(order.message || locale.t('checkout.payFail'));
+    }
     // 从最新一笔 payment 取 metadata（后端在 payment.metadata.public 中返回支付参数）
     const lastPayment = order?.payments?.[order.payments.length - 1];
     const pub = lastPayment?.metadata?.public || lastPayment?.metadata || {};
     // JSAPI（小程序 wx.requestPayment / 公众号 WeixinJSBridge）：PaymentAuthorized ≠ 已支付，
     // 须前端调起收银台，用户支付完成后微信异步回调才结算——绝不能在此提前跳 success
     if (order?.state === 'PaymentAuthorized' && pub.payType === 'jsapi') {
-        const result = await handlePayment(method as PaymentMethod, {
+        const result = await handlePayment(platformMethod, {
             ...lastPayment,
             orderCode: order?.code,
             orderState: order?.state,
@@ -1998,7 +2243,7 @@ async function payCurrentOrder(method: string): Promise<{ code: string; status: 
     if (order?.state === 'PaymentSettled' || order?.state === 'PaymentAuthorized') {
         return { code: order.code, status: 'success' };
     }
-    const result = await handlePayment(method as PaymentMethod, {
+    const result = await handlePayment(platformMethod, {
         ...lastPayment,
         orderCode: order?.code,
         orderState: order?.state,
@@ -2023,6 +2268,20 @@ async function submitOrder() {
             success: (r) => { if (r.confirm) uni.navigateBack(); },
         });
         return;
+    }
+    // 校外直送未标注送达坐标：提示「无法送到楼下」，确认后仍允许下单
+    if (activeTab.value === 'campus' && !isSchoolAddress.value && !hasMarkPoint.value) {
+        const goOn = await new Promise<boolean>(resolve => {
+            uni.showModal({
+                title: locale.t('checkout.markPointWarnTitle'),
+                content: locale.t('checkout.markPointWarnContent'),
+                confirmText: locale.t('checkout.markPointContinue'),
+                cancelText: locale.t('checkout.markPointBack'),
+                success: (r) => resolve(!!r.confirm),
+            });
+        });
+        // 选择「去标点」：打开选点面板，回来再提交
+        if (!goOn) { markPointOpen.value = true; return; }
     }
     submitting.value = true;
     try {
@@ -2059,7 +2318,7 @@ async function submitOrder() {
         track('submit_order', { method: selectedPayment.value, code: cart.order?.code || '' });
         const pay = await payCurrentOrder(selectedPayment.value);
         // fail = 支付未完成（取消/失败/addPaymentToOrder 报错），不得伪装成功
-        if (pay.status === 'fail' || !pay.code) { ui.showToast(locale.t('checkout.payIncomplete')); return; }
+        if (pay.status === 'fail' || !pay.code) { if (!reauthing.value) ui.showToast(locale.t('checkout.payIncomplete')); return; }
         // P4-4 支付成功埋点（success=已结算；pending=已调起收银台待回调）
         track('pay_success', { method: selectedPayment.value, code: pay.code, state: pay.status });
         recordRecentItems();
@@ -2112,6 +2371,10 @@ onLoad((q: any) => {
         channelToken: q?.token ? decodeURIComponent(String(q.token)) : (tenantStore.token || ''),
         routes: routes.join(','),
     };
+    // 结算页后续的 shop-api 调用（写配送目标、改状态、支付）都按「本单店铺渠道」走：
+    // 购物车/直购链接可能带着店铺 token，但全局 tenant 可能已被复位成默认渠道（如从主站切回），
+    // 不切换就会出现「分区不属于当前店铺」。这里显式切到店铺渠道。
+    if (storeMeta.value.channelToken) void tenantStore.switchTenant(storeMeta.value.channelToken);
     // 「去使用」预挂券（my-coupons 写入）：购物车就绪后消费（onMounted consumePrefillCoupon）
     prefillCouponCode.value = String(uni.getStorageSync('checkout_prefill_coupon') || '');
     loadStoreRoutes();
@@ -2120,6 +2383,23 @@ onLoad((q: any) => {
 
 <style lang="scss" scoped>
 .checkout-page { padding: 20rpx 20rpx 180rpx; .route-fee-hint { display: block; font-size: 22rpx; color: $text-color-secondary; margin-top: 8rpx; } }
+/* 商品清单：图片 + 名称/规格/加料 + 数量/小计（数量只读，改数量去购物车） */
+.goods-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx;
+    &__title { margin-bottom: 0; }
+    &__edit { font-size: 24rpx; color: $brand-color; }
+}
+.goods-line { display: flex; gap: 20rpx; padding: 16rpx 0; border-bottom: 1rpx solid $border-color;
+    &:last-child { border-bottom: none; }
+    &__img { border-radius: $radius-sm; overflow: hidden; flex-shrink: 0; }
+    &__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
+    &__name { font-size: 28rpx; color: $text-color; }
+    &__opt { font-size: 22rpx; color: $text-color-secondary; }
+    &__opt--addon { color: $brand-color; }
+    &__foot { display: flex; justify-content: space-between; align-items: center; margin-top: 6rpx; }
+    &__qty { font-size: 24rpx; color: $text-color-secondary; }
+    &__price { font-size: 26rpx; font-weight: 600; color: $text-color; }
+}
+.inline-campus__hint { display: block; font-size: 22rpx; color: $text-color-placeholder; margin: -6rpx 0 16rpx; }
 .section { background: $surface; border-radius: $radius-md; padding: 24rpx; margin-bottom: 20rpx; &__title { font-size: 28rpx; font-weight: bold; display: block; margin-bottom: 20rpx; } }
 .seg-control { display: flex; gap: 16rpx; &__item { flex: 1; text-align: center; padding: 18rpx 0; font-size: 26rpx; border-radius: $radius-md; background: $bg-color; color: $text-color-secondary; border: 1rpx solid transparent; &.active { background: $brand-color-light; color: $brand-color; border-color: $brand-color; font-weight: 600; } } }
 .input { width: 100%; height: 80rpx; background: $bg-color; border-radius: $radius-sm; padding: 0 20rpx; font-size: 26rpx; margin-bottom: 16rpx; box-sizing: border-box; }
@@ -2238,6 +2518,36 @@ onLoad((q: any) => {
   &__detail { display: block; margin-top: 8rpx; font-size: 24rpx; color: $text-color-secondary; }
   &__form { margin-top: 12rpx; }
   &__pick { display: inline-block; margin-top: 4rpx; font-size: 24rpx; color: $brand-color; }
+}
+/* 校外直送送达标点：未标注时黄色提示（不阻断下单） */
+.mark-point {
+  margin: 16rpx 24rpx 0;
+  padding: 20rpx 24rpx;
+  background: #fff;
+  border-radius: 16rpx;
+
+  &__row { display: flex; align-items: center; gap: 16rpx; }
+
+  &__label { font-size: 28rpx; color: $text-color; }
+
+  &__val {
+    flex: 1;
+    text-align: right;
+    font-size: 26rpx;
+    color: $text-color;
+
+    &--empty { color: $text-color-placeholder; }
+  }
+
+  &__arrow { font-size: 26rpx; color: $text-color-placeholder; }
+
+  &__warn {
+    display: block;
+    margin-top: 12rpx;
+    font-size: 24rpx;
+    line-height: 1.5;
+    color: #ad6800;
+  }
 }
 // ===== 优惠券行 + 选券弹层（spec §3.3） =====
 .summary-row--coupon { cursor: pointer; }

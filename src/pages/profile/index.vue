@@ -112,6 +112,19 @@ import { useLocaleStore } from '../../stores/locale';
 import { useMessagesStore } from '../../stores/messages';
 import { FEATURE_SUBSCRIPTION, FEATURE_VOUCHER } from '../../config/features';
 
+// 「我的」统一入口：主站（vshop）`/pages/profile/index` 是唯一页面，外卖侧只做跳转桥，
+// 保证两个入口同一个网址、同一套功能（订单在主页聚合展示外卖 + 门店订单）。
+// #ifdef H5
+// 仅生产构建做跳转：本地 dev 下主站/外卖是两个不同端口，跳过去会 404
+if (import.meta.env.PROD) {
+    try {
+        window.location.replace(window.location.origin + '/#/pages/profile/index?from=waimai');
+    } catch {
+        /* 跳转失败时保留原页面，避免白屏 */
+    }
+}
+// #endif
+
 const authStore = useAuthStore();
 const cartStore = useCartStore();
 const favoritesStore = useFavoritesStore();

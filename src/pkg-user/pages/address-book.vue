@@ -32,9 +32,10 @@ import { ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import { getActiveCustomer } from '../../api/queries/user';
 import { updateCustomerAddress, deleteCustomerAddress } from '../../api/mutations/user';
-import { fetchZones, fetchBuildings } from '../../api/mutations/campus';
+import { fetchZones, fetchBuildings, lastStoreToken } from '../../api/mutations/campus';
 import { useLocaleStore } from '../../stores/locale';
 import { ADDRESS_LABELS, readAddressLabels, writeAddressLabel } from '../../utils/addressLabel';
+import { formatAddressText } from '../../utils/address-parse';
 
 const locale = useLocaleStore();
 const items = ref<any[]>([]);
@@ -73,19 +74,24 @@ onShow(refresh);
 
 async function refresh() {
     try {
-        const [cust, zs] = await Promise.all([getActiveCustomer(), fetchZones()]);
+        // 校区/楼栋属于店铺渠道：从「我的」进入时 tenant token 已复位，按最近店铺渠道取（与地址编辑页一致）
+        const storeToken = lastStoreToken();
+        const [cust, zs] = await Promise.all([getActiveCustomer(), fetchZones(storeToken)]);
         zones = zs;
         const addresses = cust?.activeCustomer?.addresses || [];
         // 校验楼栋需按 zone 拉取：收集地址出现的 zoneId 去重后并发拉楼栋
         const zoneIds = Array.from(new Set(addresses.map((a: any) => a?.customFields?.zoneId).filter(Boolean)));
-        const buildingLists = await Promise.all(zoneIds.map((z) => fetchBuildings(z as string).catch(() => [])));
+        const buildingLists = await Promise.all(zoneIds.map((z) => fetchBuildings(z as string, storeToken).catch(() => [])));
         const allBuildings = buildingLists.flat();
         items.value = addresses.map((a: any) => {
             const cf = a.customFields || {};
             const zone = zones.find((z) => String(z.id) === String(cf.zoneId));
             const building = allBuildings.find((b) => String(b.id) === String(cf.buildingId));
-            const invalid = !zone || !building;
-            return { ...a, _invalid: invalid, _addrText: invalid ? locale.t('addressBook.invalidAddr') : `${zone.name} ${building.name} ${a.streetLine1 || ''}`.trim() };
+            // 标准地址优先（省市区+详细地址）；老数据只有分区/楼栋时降级展示校内地址
+            const std = formatAddressText(a);
+            const campus = zone && building ? `${zone.name} ${building.name}` : '';
+            const invalid = !std && !campus;
+            return { ...a, _invalid: invalid, _addrText: invalid ? locale.t('addressBook.invalidAddr') : (std || campus) };
         });
     } catch (e) { console.error(e); }
 }
@@ -93,8 +99,11 @@ async function refresh() {
 function onItemClick(a: any) {
     const opt = {
         addressId: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber,
+        province: a.province, city: a.city, district: a.customFields?.district,
+        detail: a.streetLine1,
+        schoolId: a.customFields?.schoolId,
         zoneId: a.customFields?.zoneId, buildingId: a.customFields?.buildingId,
-        room: a.streetLine1 || '', defaultShipping: a.defaultShippingAddress,
+        defaultShipping: a.defaultShippingAddress,
     };
     uni.setStorageSync('address_edit_options', opt);
     uni.navigateTo({ url: '/pkg-user/pages/address-edit' });
@@ -106,6 +115,8 @@ async function setDefault(a: any) {
     try {
         await updateCustomerAddress({
             id: a.id, fullName: a.fullName, phoneNumber: a.phoneNumber || '', streetLine1: a.streetLine1 || '',
+            province: a.province || '', city: a.city || '', district: a.customFields?.district || '',
+            schoolId: a.customFields?.schoolId || '',
             zoneId: a.customFields?.zoneId || '', buildingId: a.customFields?.buildingId || '', defaultShipping: true,
         });
         uni.showToast({ title: locale.t('addressBook.setDefaultDone'), icon: 'success' });

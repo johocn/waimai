@@ -20,37 +20,51 @@ export function updateInvoiceTitles(titlesJson: string) {
     }`, { customFields: { invoiceTitles: titlesJson } });
 }
 
-/** 地址簿：Address.customFields 随 Create/UpdateAddressInput 的 customFields: JSON 直写 */
-export function createCustomerAddress(input: {
-    fullName: string; phoneNumber: string; streetLine1: string;
-    zoneId: string; buildingId: string; defaultShipping?: boolean;
-}) {
-    return getGraphQLClient().request(`mutation CreateAddress($input: CreateAddressInput!) {
-        createCustomerAddress(input: $input) { id }
-    }`, {
-        input: {
-            fullName: input.fullName, phoneNumber: input.phoneNumber, streetLine1: input.streetLine1,
-            countryCode: 'CN', // 本 fork CreateAddressInput 必填（availableCountries 仅 CN）
-            defaultShippingAddress: !!input.defaultShipping,
-            customFields: { zoneId: input.zoneId, buildingId: input.buildingId },
-        },
-    });
+/** 地址簿：标准地址（省/市/区 + 详细地址）为主，校园分区/楼栋作为 customFields 增强字段 */
+export interface AddressInput {
+    fullName: string;
+    phoneNumber: string;
+    /** 详细地址（街道/小区/楼栋/门牌） */
+    streetLine1: string;
+    province?: string;
+    city?: string;
+    district?: string;
+    /** 学校（校内地址必选）：有值时才能按校区/楼栋改默认配送点并走 R1 两段 */
+    schoolId?: string;
+    zoneId?: string;
+    buildingId?: string;
+    defaultShipping?: boolean;
 }
 
-export function updateCustomerAddress(input: {
-    id: string; fullName: string; phoneNumber: string; streetLine1: string;
-    zoneId: string; buildingId: string; defaultShipping?: boolean;
-}) {
+/** 拼 Create/UpdateAddressInput：原生字段直传，区县与校园字段走 customFields */
+function toAddressInput(input: AddressInput) {
+    const customFields: Record<string, string> = {};
+    if (input.district) customFields.district = input.district;
+    if (input.schoolId) customFields.schoolId = input.schoolId;
+    if (input.zoneId) customFields.zoneId = input.zoneId;
+    if (input.buildingId) customFields.buildingId = input.buildingId;
+    return {
+        fullName: input.fullName,
+        phoneNumber: input.phoneNumber,
+        streetLine1: input.streetLine1,
+        province: input.province || '',
+        city: input.city || '',
+        countryCode: 'CN', // 本 fork CreateAddressInput 必填（availableCountries 仅 CN）
+        defaultShippingAddress: !!input.defaultShipping,
+        customFields,
+    };
+}
+
+export function createCustomerAddress(input: AddressInput) {
+    return getGraphQLClient().request(`mutation CreateAddress($input: CreateAddressInput!) {
+        createCustomerAddress(input: $input) { id }
+    }`, { input: toAddressInput(input) });
+}
+
+export function updateCustomerAddress(input: AddressInput & { id: string }) {
     return getGraphQLClient().request(`mutation UpdateAddress($input: UpdateAddressInput!) {
         updateCustomerAddress(input: $input) { id }
-    }`, {
-        input: {
-            id: input.id, fullName: input.fullName, phoneNumber: input.phoneNumber, streetLine1: input.streetLine1,
-            countryCode: 'CN',
-            defaultShippingAddress: !!input.defaultShipping,
-            customFields: { zoneId: input.zoneId, buildingId: input.buildingId },
-        },
-    });
+    }`, { input: { id: input.id, ...toAddressInput(input) } });
 }
 
 export function deleteCustomerAddress(id: string) {

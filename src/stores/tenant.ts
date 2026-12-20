@@ -54,6 +54,8 @@ export const useTenantStore = defineStore('tenant', () => {
         if (!channelToken) return false;
         token.value = channelToken;
         tenantCode.value = channelToken;
+        // 记录最近进入的店铺渠道：地址页等「离开店铺后打开」的页面用它取店铺校园数据（不参与全局 token 兜底）
+        try { uni.setStorageSync('waimai_last_store_token', channelToken); } catch { /* 忽略存储异常 */ }
         return true;
     }
 

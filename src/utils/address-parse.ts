@@ -93,3 +93,30 @@ export function matchCampus(
     }
     return { zoneId, buildingId, room: rest.replace(/\s+/g, ' ').trim() };
 }
+
+/**
+ * 收货地址（Vendure Address / 订单地址）→ 标准展示文本：省 市 区 详细地址 门牌。
+ * Vendure 原生没有区县字段，取 Address.customFields.district；
+ * 历史校园地址的 province 占位「校内配送」视为非标准地址，返回空串由调用方降级展示。
+ */
+export function formatAddressText(a: any): string {
+    if (!a) return '';
+    const province = String(a.province || '').trim();
+    if (!province || province === '校内配送') return '';
+    const parts = [
+        province,
+        String(a.city || '').trim(),
+        String(a.customFields?.district || '').trim(),
+        String(a.streetLine1 || '').trim(),
+        String(a.streetLine2 || '').trim(),
+    ];
+    return parts.filter(Boolean).join(' ');
+}
+
+/** 地址是否已具备「省市区 + 详细地址」标准三要素（地址簿标红/结算校验用） */
+export function hasStandardAddress(a: any): boolean {
+    const province = String(a?.province || '').trim();
+    const street = String(a?.streetLine1 || '').trim();
+    if (!province || province === '校内配送' || !street) return false;
+    return !!(String(a?.city || '').trim() && String(a?.customFields?.district || '').trim());
+}

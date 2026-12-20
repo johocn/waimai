@@ -1027,6 +1027,7 @@
     "autofillMapBtn": "Pick on map",
     "autofillLocating": "Locating and filling…",
     "autofillDone": "Address filled from your location; add the door number",
+    "autofillLowAccuracy": "Filled from your current location. Accuracy is low — please check the address or fine-tune with “Map pick”.",
     "autofillFail": "Location failed. Fill the address manually or check the permission",
     "locateFailTitle": "Location unavailable",
     "locateFailContent": "We could not get your current location: the location permission may be denied in WeChat/browser, or location services are off. Allow location and retry, or pick the delivery spot on the map.",

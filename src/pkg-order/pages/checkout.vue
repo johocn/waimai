@@ -849,18 +849,29 @@ async function autoFillInlineAddress(): Promise<void> {
         }
         const geo = await reverseGeocodeEx(pos);
         if (!geo.value?.province) {
-            // 逆地理失败要分清是「域名/key 未授权」还是网络问题，否则顾客只会看到笼统的「定位失败」
+            // 逆地理失败要分清是「域名/key 未授权」还是网络问题，否则顾客只会看到笼统的「定位失败」；
+            // 提示里直接给「地图选点」出口，没拿到地址数据时可以用选点兜底
             uni.hideLoading();
             uni.showModal({
                 title: locale.t('checkout.geoFailTitle'),
                 content: locale.t(geoFailHintKey(geo.reason)),
-                showCancel: false,
-                confirmText: locale.t('comp.confirm'),
+                confirmText: locale.t('checkout.autofillMapBtn'),
+                cancelText: locale.t('comp.cancel'),
+                success: (r: any) => {
+                    if (r.confirm) openMarkPoint();
+                },
             });
             return;
         }
         await applyGeoToInlineAddress(geo.value);
-        uni.showToast({ title: locale.t('checkout.autofillDone'), icon: 'none' });
+        // 精度差（IP/基站粗定位）也照常填写，只提示核对：直接丢弃会让「自动定位」整体失败
+        const accuracy = Number(pos.accuracy);
+        const lowAccuracy = Number.isFinite(accuracy) && accuracy > 1500;
+        uni.showToast({
+            title: locale.t(lowAccuracy ? 'checkout.autofillLowAccuracy' : 'checkout.autofillDone'),
+            icon: 'none',
+            duration: lowAccuracy ? 3000 : 1500,
+        });
     } finally {
         uni.hideLoading();
         autofillLocating.value = false;

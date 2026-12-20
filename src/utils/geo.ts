@@ -3,14 +3,14 @@
 export interface GeoPoint {
     lat: number;
     lng: number;
+    /** 定位精度（米）：浏览器/IP 定位才有；缺省表示未提供（如微信 JS-SDK） */
+    accuracy?: number;
 }
 
 const CACHE_KEY = 'geo_position_v1';
 const CACHE_TTL_MS = 10 * 60_000;
-/** 浏览器定位首次要弹授权，4s 在真实手机上经常提前判超时 */
-const LOCATION_TIMEOUT_MS = 8000;
-/** H5 兜底定位的可信精度上限（米）：超过即视为 IP/基站粗定位，不能用于自动填地址 */
-const LOCATION_MAX_ACCURACY_M = 1500;
+/** 浏览器定位首次要弹授权，4s 在真实手机上经常提前判超时；高精度首次取点也需要更久 */
+const LOCATION_TIMEOUT_MS = 12000;
 
 /** 读取 10 分钟内的定位缓存；过期/损坏返回 null */
 export function readCachedPosition(): GeoPoint | null {
@@ -21,7 +21,8 @@ export function readCachedPosition(): GeoPoint | null {
         const lng = Number(v?.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
         if (Date.now() - Number(v?.at || 0) > CACHE_TTL_MS) return null;
-        return { lat, lng };
+        const accuracy = Number(v?.accuracy);
+        return Number.isFinite(accuracy) && accuracy > 0 ? { lat, lng, accuracy } : { lat, lng };
     } catch {
         return null;
     }
@@ -30,7 +31,9 @@ export function readCachedPosition(): GeoPoint | null {
 /** 写定位缓存（失败不影响本次使用） */
 function cachePosition(p: GeoPoint): void {
     try {
-        uni.setStorageSync(CACHE_KEY, JSON.stringify({ lat: p.lat, lng: p.lng, at: Date.now() }));
+        const payload: any = { lat: p.lat, lng: p.lng, at: Date.now() };
+        if (Number.isFinite(p.accuracy)) payload.accuracy = p.accuracy;
+        uni.setStorageSync(CACHE_KEY, JSON.stringify(payload));
     } catch {
         /* 存储失败不影响本次使用 */
     }
@@ -44,9 +47,13 @@ export async function getCurrentPosition(force = false): Promise<GeoPoint | null
     }
     // #ifdef H5
     try {
-        // 微信浏览器的 navigator.geolocation 常被拒；JS-SDK getLocation 走公众号授权，成功率明显更高
+        // 微信浏览器的 navigator.geolocation 常被拒；JS-SDK getLocation 走公众号授权，成功率明显更高。
+        // 签名请求/JS-SDK 初始化也可能挂起：超过 5s 就视为不可用，转浏览器定位，避免自动定位一直转圈。
         const { getWxLocation } = await import('./wechat');
-        const wxPos = await getWxLocation();
+        const wxPos = await Promise.race([
+            getWxLocation(),
+            new Promise<null>(resolve => setTimeout(() => resolve(null), 5000)),
+        ]);
         if (wxPos) {
             cachePosition(wxPos);
             return wxPos;
@@ -73,14 +80,13 @@ export async function getCurrentPosition(force = false): Promise<GeoPoint | null
                 const lat = Number(res?.latitude);
                 const lng = Number(res?.longitude);
                 if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish(null);
-                // #ifdef H5
-                // uni-h5 在浏览器定位失败时会静默退回 IP 定位（精度几公里）：
-                // 这种坐标能算出城市，却会把详细地址填到隔壁街，自动填地址宁可不填
+                // 精度差也要用：微信/部分浏览器只能给到 IP 粗定位（甚至不带 accuracy），
+                // 直接丢弃会让「自动定位」整体失败；改为照常回填，由调用方根据 accuracy 提示核对。
+                const point: GeoPoint = { lat, lng };
                 const accuracy = Number(res?.accuracy);
-                if (!Number.isFinite(accuracy) || accuracy > LOCATION_MAX_ACCURACY_M) return finish(null);
-                // #endif
-                cachePosition({ lat, lng });
-                finish({ lat, lng });
+                if (Number.isFinite(accuracy) && accuracy > 0) point.accuracy = accuracy;
+                cachePosition(point);
+                finish(point);
             },
             fail: () => {
                 clearTimeout(timer);

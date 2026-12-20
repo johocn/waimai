@@ -7,7 +7,7 @@
         <text class="ae-locate__hint">{{ regionText || $t('addressEdit.locateHint') }}</text>
       </view>
       <view class="ae-locate__btns">
-        <view class="ae-locate__btn" :class="{ disabled: locating }" @click="locateFill">
+        <view class="ae-locate__btn" :class="{ disabled: locating }" @click="locateFill()">
           {{ locating ? $t('addressEdit.locating') : $t('addressEdit.locateBtn') }}
         </view>
         <!-- H5 定位常被浏览器/微信拒绝：直接接通地图，让顾客拖地图选点再自动带出地址 -->
@@ -222,6 +222,10 @@ onMounted(async () => {
             const b = buildings.value.find((x: any) => String(x.id) === String(form.value.buildingId));
             if (b) fillFromBuilding(b, false);
         }
+    } else {
+        // 新增地址：进页面自动定位并带出省市区/详细地址；没有数据时直接用地图选点兜底
+        const ok = await locateFill(false);
+        if (!ok) openMapPick();
     }
 });
 
@@ -302,19 +306,20 @@ function onRegionConfirm(region: { province: string; city: string; district: str
     }
 }
 
-/** 定位 → 逆地理 → 回填省市区与详细地址（失败只提示，不阻断手填） */
-async function locateFill() {
-    if (locating.value) return;
+/** 定位 → 逆地理 → 回填省市区与详细地址（失败只提示，不阻断手填）；返回是否成功，供自动流程判断是否转地图选点 */
+async function locateFill(notify = true): Promise<boolean> {
+    if (locating.value) return false;
     locating.value = true;
     try {
         const pos = await getCurrentPosition(true);
         const addr = pos ? await reverseGeocode(pos) : null;
         if (!addr || !addr.province) {
-            uni.showToast({ title: locale.t('addressEdit.locateFail'), icon: 'none' });
-            return;
+            if (notify) uni.showToast({ title: locale.t('addressEdit.locateFail'), icon: 'none' });
+            return false;
         }
         await applyGeo(addr);
-        uni.showToast({ title: locale.t('addressEdit.locateDone'), icon: 'none' });
+        if (notify) uni.showToast({ title: locale.t('addressEdit.locateDone'), icon: 'none' });
+        return true;
     } finally {
         locating.value = false;
     }

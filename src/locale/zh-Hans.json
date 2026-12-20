@@ -1027,6 +1027,7 @@
     "autofillMapBtn": "地图选点填地址",
     "autofillLocating": "正在定位并填写…",
     "autofillDone": "已按定位填好地址，请补充门牌号",
+    "autofillLowAccuracy": "已按当前位置填写，定位精度较低，请核对地址或用「地图选点」微调",
     "autofillFail": "定位失败，请手动填写地址或检查定位权限",
     "locateFailTitle": "定位失败",
     "locateFailContent": "没有取到当前位置：可能是微信/浏览器的定位权限被拒绝，或手机定位服务未开启。可先允许定位后重试，或直接用地图选点标注送达位置。",

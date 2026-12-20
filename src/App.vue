@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onLaunch, onHide } from '@dcloudio/uni-app';
+import { onLaunch, onShow, onHide } from '@dcloudio/uni-app';
 import { useTenantStore } from './stores/tenant';
 import { useAuthStore } from './stores/auth';
 import { openTenantGate } from './api/client';
 import { setupRouteGuard } from './composables/useAuthGuard';
 import { initTheme } from './utils/theme';
 import { flush, installTelemetry } from './utils/telemetry';
+import { checkAppVersion } from './utils/app-version';
 
 onLaunch(async () => {
     // P4-4 埋点/错误上报：尽早在启动阶段装好，后续导航与异常都能采到
@@ -17,6 +18,16 @@ onLaunch(async () => {
     // #endif
     initTheme();   // 按持久化主题同步 html.dark-html 与 tabBar（任意直达页面都生效，不依赖首页挂载）
     useAuthStore().restoreSession();   // 恢复登录态（纯同步读 storage，须在页面 onShow 前）
+    // #ifdef H5
+    // 与主站（`/`，vshop）同源共享 auth_token/auth_userId：主站登录/退出即时同步到本应用
+    if (typeof window !== 'undefined') {
+        window.addEventListener('storage', (e: StorageEvent) => {
+            if (e.key === 'auth_token' || e.key === 'auth_userId') {
+                useAuthStore().restoreSession();
+            }
+        });
+    }
+    // #endif
     setupRouteGuard();                 // 外卖购买链路需注册登录：拦截结算/订单/售后等页面
     const tenant = useTenantStore();
     try {
@@ -24,6 +35,13 @@ onLaunch(async () => {
     } finally {
         openTenantGate();
     }
+});
+
+// 切回前台/切回本应用时重新读一次登录态（另一端登录后本页内存态不会自动更新）
+onShow(() => {
+    useAuthStore().restoreSession();
+    // H5：部署后仍停留在旧页面的用户会 404（旧 hash 资源已替换），比对 version.json 提示刷新
+    void checkAppVersion();
 });
 
 // 切后台时把队列冲掉（H5 只在前台保活，放在 onHide 最稳）

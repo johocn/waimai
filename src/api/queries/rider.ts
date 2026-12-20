@@ -27,16 +27,19 @@ export function riderClient(channelToken?: string): GraphQLClient {
 }
 
 const APPLY_RIDER = gql`
-    mutation applyRider($realName: String!, $studentNo: String!, $campus: String!, $idImg: String, $healthCertImg: String) {
-        applyRider(realName: $realName, studentNo: $studentNo, campus: $campus, idImg: $idImg, healthCertImg: $healthCertImg) { status }
+    mutation applyRider($realName: String!, $studentNo: String!, $campus: String!, $idImg: String, $studentCardImg: String, $healthCertImg: String) {
+        applyRider(realName: $realName, studentNo: $studentNo, campus: $campus, idImg: $idImg, studentCardImg: $studentCardImg, healthCertImg: $healthCertImg) { status }
     }
 `;
 
 // P2-5 合规：compliance 由后端 rider-compliance.ts 实时判定（过期/背调未通过 → blocked 禁止接单）
+// riderRoles / riderHasInsurance / 三证图片：入驻页回填与审核通过后的认证信息展示
 const MY_RIDER_PROFILE = gql`
     query myRiderProfile {
         myRiderProfile {
             customerId riderStatus riderRealName riderStudentNo riderCampus riderCredit
+            riderRoles riderHasInsurance
+            riderIdImg riderStudentCardImg riderHealthCertImg
             riderHealthCertExpiry riderInsuranceExpiry
             compliance { ok blocked pending items { key label status expiry detail } }
         }
@@ -60,8 +63,11 @@ const RIDER_CUSTOMER_CONTACT = gql`
     }
 `;
 
-/** 提交骑手入驻申请，后端返回 { status: 'pending' }；healthCertImg 为健康证照片（选填） */
-export async function applyRider(v: { realName: string; studentNo: string; campus: string; idImg?: string; healthCertImg?: string }) {
+/** 提交骑手入驻申请，后端返回 { status: 'pending' }；三证（身份证/学生证/健康证）至少上传一张 */
+export async function applyRider(v: {
+    realName: string; studentNo: string; campus: string;
+    idImg?: string; studentCardImg?: string; healthCertImg?: string;
+}) {
     return riderClient().request(APPLY_RIDER, v).then((r: any) => r.applyRider);
 }
 

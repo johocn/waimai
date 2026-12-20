@@ -6,6 +6,65 @@
             </view>
             <text class="credit">{{ $t('riderHome.credit').replace('{n}', String(profile?.riderCredit ?? '--')) }}</text>
         </view>
+        <!-- 信用分不足：只禁接新单，在途履约照常（避免骑手误以为账号被封） -->
+        <view class="credit-warn" v-if="profile && creditBlocked">
+            <text>{{ $t('riderHome.creditBlocked').replace('{n}', String(profile?.riderCredit ?? '')) }}</text>
+        </view>
+        <!-- 审核通过后才展示：身份认证（含后台选定角色）+ 健康 / 保险信息 -->
+        <view class="cert-card" v-if="profile">
+            <view class="cert-head">
+                <text class="cert-title">{{ $t('riderHome.certTitle') }}</text>
+                <view class="role-tags" v-if="roles.length">
+                    <text v-for="ro in roles" :key="ro" class="role-tag">{{ $t('riderHome.role_' + ro) }}</text>
+                </view>
+            </view>
+            <text class="cert-line">
+                {{ $t('riderHome.certName') }}：{{ profile.riderRealName || '—' }} ·
+                {{ $t('riderHome.certStudentNo') }}：{{ profile.riderStudentNo || '—' }} ·
+                {{ $t('riderHome.certCampus') }}：{{ profile.riderCampus || '—' }}
+            </text>
+            <view class="cert-row" v-for="it in certItems" :key="it.key">
+                <text class="cert-key">{{ $t('riderHome.comp_' + it.key) }}</text>
+                <text class="cert-val" :class="'cs-' + it.status">{{ $t('riderHome.certStatus_' + it.status) }}</text>
+                <text class="cert-exp" v-if="it.expiry">{{ shortDay(it.expiry) }}</text>
+            </view>
+            <view class="cert-row">
+                <text class="cert-key">{{ $t('riderHome.insHas') }}</text>
+                <text class="cert-val" :class="profile.riderHasInsurance ? 'cs-ok' : 'cs-missing'">
+                    {{ profile.riderHasInsurance ? $t('riderHome.insYes') : $t('riderHome.insNo') }}
+                </text>
+                <text class="cert-exp" v-if="profile.riderHasInsurance && profile.riderInsuranceExpiry">
+                    {{ shortDay(profile.riderInsuranceExpiry) }}
+                </text>
+            </view>
+        </view>
+        <!-- 接单方式说明：自营单 / 一键接单 / 接力单 的定义与注意事项（可收起） -->
+        <view class="guide">
+            <view class="guide-head" @tap="guideOpen = !guideOpen">
+                <text class="guide-title">{{ $t('riderHome.guideTitle') }}</text>
+                <text class="guide-toggle">{{ guideOpen ? $t('riderHome.guideCollapse') : $t('riderHome.guideExpand') }}</text>
+            </view>
+            <view v-if="guideOpen" class="guide-body">
+                <view class="guide-item">
+                    <text class="guide-h">{{ $t('riderHome.guide_ownedTitle') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_ownedDesc') }}</text>
+                </view>
+                <view class="guide-item">
+                    <text class="guide-h">{{ $t('riderHome.guide_grabTitle') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_grabDesc') }}</text>
+                </view>
+                <view class="guide-item">
+                    <text class="guide-h">{{ $t('riderHome.guide_relayTitle') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_relayDesc') }}</text>
+                </view>
+                <view class="guide-item">
+                    <text class="guide-h">{{ $t('riderHome.guide_notesTitle') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_noteCash') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_noteCheck') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_noteSla') }}</text>
+                </view>
+            </view>
+        </view>
         <!-- 进行中任务：接单后退出/重新进入大厅时仍能看到自己的未完成订单（大厅只查待抢单，不含已接单） -->
         <view v-if="activeTasks.length" class="task active-task" @tap="goDelivering">
             <view class="active-head">
@@ -26,6 +85,7 @@
             </text>
             <view class="quick-links">
                 <navigator class="qlink" url="/pkg-rider/pages/rider-shifts" hover-class="none">{{ $t('riderHome.myShifts') }}</navigator>
+                <navigator class="qlink" url="/pkg-rider/pages/rider-earning" hover-class="none">{{ $t('riderHome.myEarning') }}</navigator>
                 <navigator class="qlink" url="/pkg-rider/pages/rider-appeal" hover-class="none">{{ $t('riderHome.appeal') }}</navigator>
             </view>
         </view>
@@ -173,6 +233,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useLocaleStore } from '../../stores/locale';
 import { classifyLoadError } from '../../utils/load-error';
 import { collectWaveOrderIds, groupOwnedWaves } from '../../utils/relay';
+import { detectNavEnv, executeNavPlan, planNav, toPoint } from '../nav-phone';
 import EmptyState from '../../components/EmptyState.vue';
 
 const auth = useAuthStore();
@@ -203,6 +264,23 @@ const compDetail = computed(() => {
         .map((i: any) => locale.t('riderHome.comp_' + i.key) + (i.expiry ? ' · ' + shortDay(i.expiry) : ''))
         .join(' / ');
 });
+
+/** 后台选定的角色（owned=邻达帮骑手、campus=拾光传信者） */
+const roles = computed<string[]>(() => {
+    const raw = profile.value?.riderRoles;
+    return Array.isArray(raw) ? raw.filter(Boolean) : [];
+});
+
+/** 认证卡展示项：健康证与保险（背调属内部风控，不在骑手端展示） */
+const certItems = computed<any[]>(() =>
+    (profile.value?.compliance?.items || []).filter((i: any) => i.key === 'healthCert' || i.key === 'insurance'),
+);
+
+/** 接单方式说明默认展开，让新骑手第一眼看到规则 */
+const guideOpen = ref(true);
+
+/** 信用分低于 60：只禁「接新单/上线」，在途配送、导航、联系顾客照常（页头明确告知） */
+const creditBlocked = computed(() => Number(profile.value?.riderCredit ?? 100) < 60);
 
 function shortDay(v?: string): string {
     return fmtUser(v, 'date');
@@ -345,10 +423,11 @@ async function refresh() {
             picked.value = new Set([...picked.value].filter((id) => alive.has(id)));
         }
     } catch (e: any) {
-        // 失败保留旧列表（不清空），并显式提示：权限失效/网络失败都不是“暂无订单”
-        loadError.value = locale.t(
-            classifyLoadError(e) === 'forbidden' ? 'riderHome.loadForbidden' : 'riderHome.loadFail',
-        );
+        // 失败保留旧列表（不清空）：优先透出后端 message（如「当前信用分 45，低于 60…」），无有效信息时给通用文案
+        const raw = String(e?.response?.errors?.[0]?.message || e?.message || '');
+        loadError.value = classifyLoadError(e) === 'forbidden'
+            ? locale.t('riderHome.loadForbidden')
+            : (raw && !/network error|failed to fetch|request failed/i.test(raw) ? raw : locale.t('riderHome.loadFail'));
     } finally {
         loading.value = false;
     }
@@ -448,23 +527,29 @@ async function release(t: any) {
 }
 
 /** 导航到交接点；货已到时直接进入任务页取货（交接码在该页展示） */
-function openHandover(t: any) {
+async function openHandover(t: any) {
     if (t.arrived) {
         uni.redirectTo({ url: '/pkg-rider/pages/rider-delivering' });
         return;
     }
-    const lat = Number(t.handoverPointLat);
-    const lng = Number(t.handoverPointLng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+    const point = toPoint({
+        lat: t.handoverPointLat,
+        lng: t.handoverPointLng,
+        name: t.handoverPointName || locale.t('riderHome.handoverPoint'),
+        address: t.handoverPointAddress,
+    });
+    if (!point) {
         uni.showToast({ title: locale.t('riderDelivering.navHandoverMissing'), icon: 'none' });
         return;
     }
-    uni.openLocation({
-        latitude: lat,
-        longitude: lng,
-        name: t.handoverPointName || locale.t('riderHome.handoverPoint'),
-        address: t.handoverPointAddress || '',
-    });
+    const ok = await executeNavPlan(planNav(detectNavEnv(), point, { key: navKey() }));
+    if (!ok) uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
+}
+
+/** 地图 Key：小程序无 window，必须 typeof 守卫；未配 Key 时适配层降级高德/复制 */
+function navKey(): string {
+    const g: any = globalThis as any;
+    return String(g.window?.__uniConfig?.qqMapKey ?? '');
 }
 
 /* ===== P3-3 批量接单：勾选多单一次提交（同渠道 ≤10，逐单结果独立） ===== */
@@ -576,6 +661,41 @@ async function grab(t: any) {
 .online .dot { width: 16rpx; height: 16rpx; border-radius: 999rpx; background: #ccc; }
 .online.on .dot { background: #1dc981; }
 .credit { font-size: 26rpx; color: $text-muted; }
+/* 信用分不足横幅：暖色提示，不与报错红混用（在途任务仍可继续） */
+.credit-warn {
+    margin: 0 24rpx 16rpx;
+    padding: 16rpx 20rpx;
+    border-radius: 12rpx;
+    background: #fff7e6;
+    border: 1rpx solid #ffd591;
+    font-size: 24rpx;
+    color: #ad6800;
+    line-height: 1.5;
+}
+/* 审核通过后的身份认证 / 健康 / 保险信息 */
+.cert-card { background: $surface; border-radius: $radius-card; padding: 20rpx 24rpx; margin-bottom: 24rpx;
+    .cert-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10rpx; }
+    .cert-title { font-size: 26rpx; font-weight: 600; color: $text; }
+    .role-tags { display: flex; gap: 10rpx; flex-wrap: wrap; }
+    .role-tag { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 999rpx; background: rgba(255, 102, 0, .12); color: $brand-color; }
+    .cert-line { display: block; font-size: 24rpx; color: $text-muted; line-height: 1.6; margin-bottom: 8rpx; }
+    .cert-row { display: flex; align-items: center; gap: 12rpx; font-size: 24rpx; margin-top: 6rpx;
+        .cert-key { color: $text-muted; min-width: 150rpx; }
+        .cert-val { font-weight: 600; }
+        .cert-exp { font-size: 22rpx; color: $text-muted; } }
+    .cs-ok { color: #16a34a; }
+    .cs-expiring, .cs-pending { color: #b45309; }
+    .cs-expired, .cs-failed { color: #b91c1c; }
+    .cs-missing { color: #8a919c; } }
+/* 接单方式说明（自营单 / 一键接单 / 接力单 + 注意事项） */
+.guide { background: $surface; border-radius: $radius-card; padding: 20rpx 24rpx; margin-bottom: 24rpx;
+    .guide-head { display: flex; align-items: center; justify-content: space-between; }
+    .guide-title { font-size: 26rpx; font-weight: 600; color: $text; }
+    .guide-toggle { font-size: 22rpx; color: $brand-color; }
+    .guide-body { margin-top: 12rpx; display: flex; flex-direction: column; gap: 14rpx; }
+    .guide-item { display: flex; flex-direction: column; gap: 4rpx; }
+    .guide-h { font-size: 24rpx; font-weight: 600; color: $text; }
+    .guide-p { font-size: 22rpx; color: $text-muted; line-height: 1.6; } }
 /* P2-5 合规提醒（健康证/保险/背调异常） */
 .comp-warn { display: flex; flex-direction: column; gap: 6rpx; padding: 20rpx 24rpx; border-radius: $radius-card; margin-bottom: 24rpx;
     .cw-t { font-size: 26rpx; font-weight: 600; }

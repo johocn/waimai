@@ -102,6 +102,13 @@ cpSync(BUILD, stage, { recursive: true });
 writeFileSync(path.join(stage, ".site-owner"), SITE_OWNER, "utf8");
 
 const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+// 版本号：每次部署唯一（时间戳），页面 onShow 比对后提示刷新，
+// 解决部署替换 hash 资源后旧页面 import 已删除 chunk 直接报错的问题（见 src/utils/app-version.ts）
+writeFileSync(
+  path.join(stage, "version.json"),
+  JSON.stringify({ version: ts, builtAt: new Date().toISOString(), site: siteArg }, null, 2),
+  "utf8",
+);
 const pkgName = `waimai-h5-${ts}.tgz`;
 const pkgPath = path.join(tmpdir(), pkgName);
 sh(`tar -czf "${pkgPath}" -C "${stage}" .`);
@@ -132,12 +139,31 @@ sudo tar -xzf "$PKG" -C "$TARGET"
 sudo chown -R root:root "$TARGET"
 sudo chmod -R go-w "$TARGET"
 
+# 2.5) 旧 hash 资源保留 7 天：部署瞬间仍在跑的旧页面（微信/Safari 缓存 index.html）
+#      点路由会 import 旧的 chunk，直接删掉就是「Failed to fetch dynamically imported module」白屏。
+#      只合并 7 天内更新过的旧资源，避免无限堆积；同名文件以新产物为准。
+if [ -d "$TARGET.bak-$TS/assets" ] && [ -d "$TARGET/assets" ]; then
+  kept=0
+  for f in "$TARGET.bak-$TS"/assets/*; do
+    [ -f "$f" ] || continue
+    name=$(basename "$f")
+    [ -f "$TARGET/assets/$name" ] && continue
+    if [ -n "$(find "$f" -mtime -7 -print -quit)" ]; then
+      sudo cp -p "$f" "$TARGET/assets/$name"
+      kept=$((kept+1))
+    fi
+  done
+  echo "[deploy] 保留旧资源 $kept 个（7 天内，供旧页面平滑刷新）"
+fi
+
 # 3) 自检：入口 200 / 入口 JS 200 / 标题
 ok=1
 code=$(curl -s -o /dev/null -w '%{http_code}' ${SITE_URL}) || code=000
 [ "$code" = "200" ] || ok=0
 JS=$(curl -fsS ${SITE_URL} | grep -o 'waimai/assets/index-[^"]*\\.js' | head -1)
 [ -n "$JS" ] && curl -fsS -o /dev/null "${SITE_ORIGIN}/$JS" || ok=0
+# 版本文件必须可读：页面 onShow 依赖它判断是否需要提示刷新
+curl -fsS -o /dev/null "${SITE_URL}version.json" || ok=0
 if [ "$ok" != "1" ]; then
   echo "[deploy] ✗ 自检失败，自动回滚"
   sudo rm -rf "$TARGET"

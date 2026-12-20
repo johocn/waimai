@@ -322,7 +322,17 @@ import { useAuthStore } from '../../stores/auth';
 import { useLocaleStore } from '../../stores/locale';
 import { classifyLoadError } from '../../utils/load-error';
 import { groupPickupOrders, needsPickupPhoto as needsPickupPhotoOfCf } from '../../utils/relay';
-import { buildQqFullNavUrl, isRouteUsable, pickCurrentRouteStop, pickGroupNavOrder, pickGroupNavTarget, trackMapView } from '../rider-nav';
+import { isRouteUsable, pickCurrentRouteStop, pickGroupNavOrder, pickGroupNavTarget, trackMapView } from '../rider-nav';
+import {
+    detectNavEnv,
+    executeCallAction,
+    executeNavPlan,
+    normalizePhone,
+    planCall,
+    planFullNav,
+    planNav,
+    toPoint,
+} from '../nav-phone';
 import EmptyState from '../../components/EmptyState.vue';
 
 const auth = useAuthStore();
@@ -356,11 +366,15 @@ function itemsText(o: any) {
     return count > 0 ? `${summary} · ${locale.t('riderDelivering.itemCount').replace('{n}', String(count))}` : summary;
 }
 
-/** 拨打取货店铺电话（商家公开电话，非顾客隐私号） */
-function callStorePhone(o: any) {
-    const phone = String(o?.customFields?.storePhone ?? '');
+/** 拨打取货店铺电话（商家公开电话，非顾客隐私号）：桌面等无拨号能力时复制号码 */
+async function callStorePhone(o: any) {
+    const phone = normalizePhone(String(o?.customFields?.storePhone ?? ''));
     if (!phone) return;
-    uni.makePhoneCall({ phoneNumber: phone, fail: () => {} });
+    const ok = await executeCallAction({ kind: 'call' }, phone);
+    if (!ok) {
+        await executeCallAction({ kind: 'copy', text: phone }, phone);
+        uni.showToast({ title: locale.t('riderDelivering.contactCopied'), icon: 'none' });
+    }
 }
 
 const ACTIVE = ['assigned', 'in_progress', 'exception'];
@@ -1031,6 +1045,32 @@ function navLabel(o: any) {
     return locale.t(status(o) === 'in_progress' ? 'riderDelivering.navDropoff' : 'riderDelivering.navPickup');
 }
 
+/** 地图 Key：小程序无 window，必须 typeof 守卫；未配 Key 时适配层自动降级高德/复制 */
+function navKey(): string {
+    const g: any = globalThis as any;
+    return String(g.window?.__uniConfig?.qqMapKey ?? '');
+}
+
+/** 导航标签（i18n 兜底文案，供全程导航/复制地址使用） */
+function navLabels() {
+    return {
+        store: locale.t('riderDelivering.navStore'),
+        handover: locale.t('riderDelivering.navHandover'),
+        building: locale.t('riderDelivering.navBuilding'),
+    };
+}
+
+/** 导航结果提示：失败提示联系顾客；桌面端只是复制地址，必须明确告知（否则点了像没反应） */
+function notifyNavResult(ok: boolean) {
+    if (!ok) {
+        uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
+        return;
+    }
+    if (detectNavEnv() === 'h5-desktop') {
+        uni.showToast({ title: locale.t('riderDelivering.navCopied'), icon: 'none' });
+    }
+}
+
 /** 配送导航：按段位只给当前阶段目的地（第一段：店铺→交接点；第二段：交接点→收货楼栋；直达：店铺→楼栋） */
 async function openNav(o: any) {
     try {
@@ -1039,18 +1079,19 @@ async function openNav(o: any) {
         const relay = route === 'R1' || route === 'R2';
         // 段位以后端显式 leg 为准（旧后端无 leg 时退回 isSecondLeg）
         const secondLeg = nav?.leg != null ? Number(nav.leg) === 2 : !!nav?.isSecondLeg;
-        const num = (v: any) => (v == null || v === '' ? NaN : Number(v));
-        const point = (lat: any, lng: any, name: string, address: string) => {
-            const la = num(lat), ln = num(lng);
-            return Number.isFinite(la) && Number.isFinite(ln) ? { lat: la, lng: ln, name, address } : null;
-        };
-        const store = point(nav?.storeLat, nav?.storeLng, nav?.storeName || locale.t('riderDelivering.navStore'), nav?.storeAddress || '');
-        const building = point(nav?.buildingLat, nav?.buildingLng, nav?.buildingName || locale.t('riderDelivering.navBuilding'), nav?.buildingDetail || '');
-        const handover = point(
-            nav?.handoverPointLat, nav?.handoverPointLng,
-            nav?.handoverPointName || locale.t('riderDelivering.navHandover'),
-            nav?.handoverPointAddress || '',
-        );
+        const store = toPoint({
+            lat: nav?.storeLat, lng: nav?.storeLng,
+            name: nav?.storeName || locale.t('riderDelivering.navStore'), address: nav?.storeAddress,
+        });
+        const building = toPoint({
+            lat: nav?.buildingLat, lng: nav?.buildingLng,
+            name: nav?.buildingName || locale.t('riderDelivering.navBuilding'), address: nav?.buildingDetail,
+        });
+        const handover = toPoint({
+            lat: nav?.handoverPointLat, lng: nav?.handoverPointLng,
+            name: nav?.handoverPointName || locale.t('riderDelivering.navHandover'),
+            address: nav?.handoverPointAddress,
+        });
         // 接力单两段都依赖交接点：缺坐标时明确报错，避免把骑手导到错误地址
         if (relay && !handover) {
             uni.showToast({ title: locale.t('riderDelivering.navHandoverMissing'), icon: 'none' });
@@ -1063,12 +1104,8 @@ async function openNav(o: any) {
             uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
             return;
         }
-        uni.openLocation({
-            latitude: target.lat,
-            longitude: target.lng,
-            name: target.name,
-            address: target.address,
-        });
+        // 跨端适配：小程序走内置地图，H5 走腾讯/高德 URI，桌面复制地址；首选失败自动降级
+        notifyNavResult(await executeNavPlan(planNav(detectNavEnv(), target, { key: navKey() })));
     } catch (e: any) {
         uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.navFail'), icon: 'none' });
     }
@@ -1105,26 +1142,21 @@ async function navGroupRoute(g: any) {
     else if (target?.kind === 'order') await openNav(target.order);
 }
 
-/** 全程导航链接：把剩余取货点作为途经点，一次规划「取货 → 送达」（腾讯地图 URI） */
-function qqFullNavUrl(nav: any) {
-    const key = (window as any).__uniConfig?.qqMapKey as string | undefined;
-    return buildQqFullNavUrl(nav, key ?? '', {
-        store: locale.t('riderDelivering.navStore'),
-        handover: locale.t('riderDelivering.navHandover'),
-        building: locale.t('riderDelivering.navBuilding'),
-    });
-}
-
-/** 一键全程导航：未配置地图 Key 时提示并保留逐段导航 */
+/** 一键全程导航：跨端适配（H5 支持途经点；小程序/App 先导当前终点并保留逐段导航），失败提示 */
 async function openFullNav(o: any) {
     try {
         const nav = await fetchRiderNav(o.id);
-        const url = qqFullNavUrl(nav);
-        if (!url) {
+        const plan = planFullNav(detectNavEnv(), nav, navLabels(), navKey());
+        if (!plan) {
             uni.showToast({ title: locale.t('riderDelivering.fullNavUnavailable'), icon: 'none' });
             return;
         }
-        window.location.href = url;
+        const ok = await executeNavPlan(plan);
+        if (!ok) {
+            uni.showToast({ title: locale.t('riderDelivering.fullNavUnavailable'), icon: 'none' });
+        } else if (detectNavEnv() === 'h5-desktop') {
+            uni.showToast({ title: locale.t('riderDelivering.navCopied'), icon: 'none' });
+        }
     } catch (e: any) {
         uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.navFail'), icon: 'none' });
     }
@@ -1202,21 +1234,30 @@ function currentRouteStop() {
     return pickCurrentRouteStop(routePlan.value?.stops, routeIdx.value);
 }
 
-/** 导航到指定停靠点（gcj02，与 campusRiderNav 同源坐标） */
-function navRouteStop(stop: any) {
+/** 导航到指定停靠点（gcj02，与 campusRiderNav 同源坐标）：跨端适配 + 失败降级复制 */
+async function navRouteStop(stop: any) {
     if (!stop) return;
     const i = Number(stop.seq) - 1;
     if (i >= 0) routeIdx.value = i;
-    uni.openLocation({
-        latitude: Number(stop.lat),
-        longitude: Number(stop.lng),
-        name: String(stop.name ?? ''),
-        address: String(stop.address ?? ''),
-    });
+    const point = toPoint({ lat: stop.lat, lng: stop.lng, name: String(stop.name ?? ''), address: String(stop.address ?? '') });
+    notifyNavResult(await executeNavPlan(planNav(detectNavEnv(), point, { key: navKey() })));
+}
+
+/** 本单拨打次数（本地记录）：连续拨打未接通时引导上报「联系不上顾客」 */
+function bumpCallCount(o: any): number {
+    try {
+        const key = `rider_call_count_${o.id}`;
+        const n = Number(uni.getStorageSync(key) || 0) + 1;
+        uni.setStorageSync(key, n);
+        return n;
+    } catch {
+        return 1;
+    }
 }
 
 /** P2-6 联系顾客（号码保护）：走 campusRiderCustomerContact，展示 display/callable，
- *  开启号码保护时拿到的是脱敏号或虚拟号；callable 为空表示不可拨（脱敏降级） */
+ *  开启号码保护时拿到的是脱敏号或虚拟号；callable 为空表示不可拨（脱敏降级）。
+ *  跨端：小程序/App 拨打，H5 手机端可拨可短信，桌面只能复制；连续 3 次拨打未接通引导上报异常。 */
 async function contactCustomer(o: any) {
     try {
         const c = await riderCustomerContact(o.id, o.channelToken);
@@ -1227,24 +1268,62 @@ async function contactCustomer(o: any) {
         const tip = c.protected ? locale.t('riderDelivering.contactProtectedTip') : '';
         // 不可拨（脱敏降级）：明确告知无法直拨，避免骑手反复点「拨打」或私下索号
         const maskedTip = c.callable ? '' : locale.t('riderDelivering.contactMaskedTip');
+        const plan = planCall(detectNavEnv(), c.callable ?? '');
+        const actions = plan?.actions ?? [];
+        const canDial = actions.some(a => a.kind === 'call' || a.kind === 'sms');
         const modalContent = [c.display, maskedTip, tip, c.note || ''].filter(Boolean).join('\n');
-        if (c.callable) {
+        // 无拨号能力（脱敏号 / 桌面浏览器）：弹窗展示号码并提供复制
+        if (!canDial) {
             uni.showModal({
                 title: locale.t('riderDelivering.contactTitle'),
                 content: modalContent,
-                confirmText: locale.t('riderDelivering.contactCall'),
-                success: (res: any) => {
-                    if (res.confirm) uni.makePhoneCall({ phoneNumber: String(c.callable), fail: () => {} });
+                showCancel: !!plan?.phone,
+                cancelText: locale.t('riderDelivering.contactKnown'),
+                confirmText: plan?.phone ? locale.t('riderDelivering.contactCopy') : locale.t('riderDelivering.contactKnown'),
+                success: async (res: any) => {
+                    if (res.confirm && plan?.phone) {
+                        await executeCallAction({ kind: 'copy', text: plan.phone }, plan.phone);
+                        uni.showToast({ title: locale.t('riderDelivering.contactCopied'), icon: 'none' });
+                    }
                 },
             });
-        } else {
-            uni.showModal({
-                title: locale.t('riderDelivering.contactTitle'),
-                content: modalContent,
-                showCancel: false,
-                confirmText: locale.t('riderDelivering.contactKnown'),
-            });
+            return;
         }
+        const labelOf = (a: { kind: string }) => (a.kind === 'call'
+            ? locale.t('riderDelivering.contactCall')
+            : a.kind === 'sms'
+                ? locale.t('riderDelivering.contactSms')
+                : locale.t('riderDelivering.contactCopy'));
+        uni.showActionSheet({
+            itemList: actions.map(labelOf),
+            success: async (res: any) => {
+                const action = actions[res.tapIndex];
+                if (!action) return;
+                const ok = await executeCallAction(action, plan!.phone);
+                if (!ok) {
+                    uni.showToast({ title: locale.t('riderDelivering.contactFail'), icon: 'none' });
+                    return;
+                }
+                if (action.kind === 'copy') {
+                    uni.showToast({ title: locale.t('riderDelivering.contactCopied'), icon: 'none' });
+                    return;
+                }
+                // 拨出后无法感知是否接通：连续 3 次拨打即引导上报「联系不上顾客」
+                if (action.kind === 'call' && bumpCallCount(o) >= 3) {
+                    uni.showModal({
+                        title: locale.t('riderDelivering.contactTitle'),
+                        content: locale.t('riderDelivering.contactNoAnswer'),
+                        confirmText: locale.t('riderDelivering.contactReport'),
+                        cancelText: locale.t('riderDelivering.contactKnown'),
+                        success: (r: any) => {
+                            if (!r.confirm) return;
+                            openExcPanel(o);
+                            if (excTypes.value.some(t => t.key === 'no_recipient')) excType.value = 'no_recipient';
+                        },
+                    });
+                }
+            },
+        });
     } catch (e: any) {
         uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.contactFail'), icon: 'none' });
     }

@@ -1,5 +1,25 @@
 import gql from 'graphql-tag';
-import { getGraphQLClient } from '../client';
+import { GraphQLClient } from 'graphql-request';
+import { getGraphQLClient, getShopApiUrl, getSessionToken } from '../client';
+
+/** 最近进入过的店铺渠道 token（address-edit/address-book 在默认渠道上下文里打开时，用它取店铺的学校/校区/楼栋） */
+const LAST_STORE_TOKEN_KEY = 'waimai_last_store_token';
+export function lastStoreToken(): string {
+    try {
+        return String(uni.getStorageSync(LAST_STORE_TOKEN_KEY) || '');
+    } catch {
+        return '';
+    }
+}
+
+/** 带指定渠道 token 的独立客户端（避免切走店铺后 tenant token 复位导致读到默认渠道的校园数据） */
+function campusClient(channelToken?: string) {
+    if (!channelToken) return getGraphQLClient();
+    const headers: Record<string, string> = { 'vendure-token': channelToken };
+    const bearer = getSessionToken();
+    if (bearer) headers.Authorization = 'Bearer ' + bearer;
+    return new GraphQLClient(getShopApiUrl(), { headers });
+}
 
 // schema 对照（campus-delivery.plugin.js shopApiExtensions）：
 // CampusZone    { id name fee channelId }
@@ -9,16 +29,17 @@ import { getGraphQLClient } from '../client';
 // campusSetDeliveryTarget(zoneId: ID!, buildingId: ID!, route: String, slotId: Int): Order!
 
 export const CAMPUS_SET_DELIVERY_TARGET = gql`
-    mutation campusSetDeliveryTarget($zoneId: ID!, $buildingId: ID!, $route: String, $slotId: Int) {
-        campusSetDeliveryTarget(zoneId: $zoneId, buildingId: $buildingId, route: $route, slotId: $slotId) {
+    mutation campusSetDeliveryTarget($zoneId: ID, $buildingId: ID, $route: String, $slotId: Int, $detail: String) {
+        campusSetDeliveryTarget(zoneId: $zoneId, buildingId: $buildingId, route: $route, slotId: $slotId, detail: $detail) {
             id
-            customFields { buildingId campusZone fulfillmentRoute deliverySlotId deliverySlotText }
+            customFields { buildingId campusZone fulfillmentRoute deliverySlotId deliverySlotText deliveryDetail }
         }
     }
 `;
 
-// CampusZone    { id name fee price addFee breakdown{ key label fee } channelId }
+// CampusZone    { id name fee price addFee breakdown{ key label fee } channelId schoolId }
 //   —— price 为与结算同口径的实时配送费（含高峰/供需/手动倍率加价），fee 为分区基价
+//   —— schoolId：所属学校，C 端按学校过滤校区（null=历史分区未挂学校）
 export const CAMPUS_ZONES = gql`
     query campusZones {
         campusZones {
@@ -28,12 +49,20 @@ export const CAMPUS_ZONES = gql`
             price
             addFee
             breakdown { key label fee }
+            channelId
+            schoolId
         }
     }
 `;
 
+/** 学校（C 端地址：学校 → 校区 → 楼栋）；仅返回启用中的学校。
+ *  province/city/districts 用于地址页按「省+市+区」过滤学校（大学可横跨两个区，districts 逗号分隔）。 */
+export const CAMPUS_SCHOOLS = gql`
+    query campusSchools { campusSchools { id name sort province city districts } }
+`;
+
 export const CAMPUS_BUILDINGS = gql`
-    query campusBuildings($zoneId: ID) { campusBuildings(zoneId: $zoneId) { id name detail zoneId hasCoords lat lng } }
+    query campusBuildings($zoneId: ID) { campusBuildings(zoneId: $zoneId) { id name detail zoneId hasCoords lat lng province city district address } }
 `;
 
 export const CAMPUS_SHOP_SLOTS = gql`
@@ -92,12 +121,23 @@ export const MY_RIDER_PROFILE = gql`
     }
 `;
 
-export function setDeliveryTarget(v: { zoneId: string; buildingId: string; route?: string; slotId?: number }) {
-    return getGraphQLClient().request(CAMPUS_SET_DELIVERY_TARGET, v);
+export function setDeliveryTarget(
+    v: { zoneId?: string | null; buildingId?: string | null; route?: string; slotId?: number; detail?: string },
+    channelToken?: string,
+) {
+    // 写配送目标必须与分区同渠道：显式带店铺 token，避免全局 tenant 被复位成默认渠道后报「分区不属于当前店铺」
+    return campusClient(channelToken).request(CAMPUS_SET_DELIVERY_TARGET, {
+        zoneId: v.zoneId ?? null,
+        buildingId: v.buildingId ?? null,
+        route: v.route,
+        slotId: v.slotId,
+        detail: v.detail ?? null,
+    });
 }
-export function fetchZones() { return getGraphQLClient().request(CAMPUS_ZONES).then((r: any) => r?.campusZones ?? []); }
-export function fetchBuildings(zoneId?: string) { return getGraphQLClient().request(CAMPUS_BUILDINGS, { zoneId }).then((r: any) => r?.campusBuildings ?? []); }
-export function fetchSlots() { return getGraphQLClient().request(CAMPUS_SHOP_SLOTS).then((r: any) => r?.campusShopSlots ?? []); }
+export function fetchZones(channelToken?: string) { return campusClient(channelToken).request(CAMPUS_ZONES).then((r: any) => r?.campusZones ?? []); }
+export function fetchSchools(channelToken?: string) { return campusClient(channelToken).request(CAMPUS_SCHOOLS).then((r: any) => r?.campusSchools ?? []); }
+export function fetchBuildings(zoneId?: string, channelToken?: string) { return campusClient(channelToken).request(CAMPUS_BUILDINGS, { zoneId }).then((r: any) => r?.campusBuildings ?? []); }
+export function fetchSlots(channelToken?: string) { return campusClient(channelToken).request(CAMPUS_SHOP_SLOTS).then((r: any) => r?.campusShopSlots ?? []); }
 export function fetchOrderRider(orderId: string) { return getGraphQLClient().request(CAMPUS_ORDER_RIDER, { orderId }).then((r: any) => r?.campusOrderRider); }
 export function fetchOrderFulfillment(orderId: string) { return getGraphQLClient().request(ORDER_FULFILLMENT, { orderId }).then((r: any) => r?.orderFulfillment); }
 export function fetchMyRiderProfile() { return getGraphQLClient().request(MY_RIDER_PROFILE).then((r: any) => r?.myRiderProfile); }

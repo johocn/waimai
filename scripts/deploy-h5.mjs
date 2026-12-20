@@ -25,19 +25,21 @@ const BUILD = path.join(ROOT, "dist", "build", "h5");
 const APP_ID = "__UNI__WAIMAI"; // 必须与 waimai/src/manifest.json 一致
 const SITE_OWNER_TAG = "waimai（校园外卖 H5，nginx location /waimai/）";
 
-/** 可选站点：不同域名对应不同渠道 token，构建命令必须与站点匹配 */
+/** 可选站点：不同域名对应不同渠道 token，构建时必须把 VITE_CHANNEL_TOKEN 固定成该站点的值 */
 const SITES = {
   yourbao: {
     host: "joho",
     target: "/opt/1panel/apps/openresty/openresty/www/sites/e.joho.cn/yourbao/waimai",
     url: "https://www.yourbao.cn/waimai/",
     buildCmd: "npm run build:h5",
+    channelToken: "cnx87ezvmjx8nn3bth6c",
   },
   lindabang: {
     host: "da",
     target: "/www/sites/www.lindabang.cn/index/waimai",
     url: "https://www.lindabang.cn/waimai/",
     buildCmd: "npm run build:h5:lindabang",
+    channelToken: "mucvy29719vlfoo3sx9w",
   },
 };
 
@@ -73,7 +75,10 @@ function fail(msg) {
 }
 
 if (!skipBuild) {
-  console.log(`[deploy] 构建 waimai H5（${siteArg}）…`);
+  console.log(`[deploy] 构建 waimai H5（${siteArg}，渠道 ${site.channelToken}）…`);
+  // 本地 .env.*.local 可能把 VITE_CHANNEL_TOKEN 覆盖成另一站点（曾把 lindabang 的 token 打进 yourbao 测试站），
+  // 进程环境变量优先级高于 .env 文件，这里显式固定，产物校验再兜一层。
+  process.env.VITE_CHANNEL_TOKEN = site.channelToken;
   sh(site.buildCmd);
 }
 if (!existsSync(path.join(BUILD, "index.html"))) fail(`未找到构建产物：${BUILD}`);
@@ -83,8 +88,20 @@ const html = readFileSync(path.join(BUILD, "index.html"), "utf8");
 const entry = (html.match(/assets\/index-[^"]+\.js/) || [])[0];
 if (!entry) fail("index.html 未引用入口 JS");
 if (!html.includes("/waimai/assets/")) fail("产物不是以 base=/waimai/ 构建，拒绝部署");
-if (!readFileSync(path.join(BUILD, entry), "utf8").includes(APP_ID)) {
+const entryJs = readFileSync(path.join(BUILD, entry), "utf8");
+if (!entryJs.includes(APP_ID)) {
   fail(`产物 appId 不是 waimai(${APP_ID})，拒绝部署`);
+}
+// 渠道 token 必须与目标站点一致：混入其它站点 token 会把测试站指到生产渠道（或反之）
+if (!entryJs.includes(site.channelToken)) {
+  fail(`产物渠道 token 不是 ${siteArg}（期望 ${site.channelToken}），拒绝部署`);
+}
+const otherTokens = Object.values(SITES)
+  .filter((s) => s !== site)
+  .map((s) => s.channelToken)
+  .filter(Boolean);
+for (const t of otherTokens) {
+  if (entryJs.includes(t)) fail(`产物混入了其它站点的渠道 token（${t}），拒绝部署`);
 }
 if (!readdirSync(path.join(BUILD, "assets")).some((f) => f.startsWith("waimai."))) {
   fail("产物缺少 waimai 分块，拒绝部署");

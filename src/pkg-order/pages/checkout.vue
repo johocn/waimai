@@ -778,15 +778,21 @@ function openMarkPoint() {
     markPointOpen.value = true;
 }
 
-/** 逆地理回填内联地址表单：只补空字段，不覆盖顾客已写的门牌/联系人 */
-async function applyGeoToInlineAddress(addr: GeoAddress | null | undefined): Promise<void> {
+/**
+ * 逆地理回填内联地址表单：默认只补空字段，不覆盖顾客已写的门牌/联系人。
+ * 地图选点（顾客明确换了位置）传 overwriteDetail=true，否则「自动定位填了路名 → 再选点改小区」时详细地址不会被更新。
+ */
+async function applyGeoToInlineAddress(
+    addr: GeoAddress | null | undefined,
+    opts: { overwriteDetail?: boolean } = {},
+): Promise<void> {
     if (!addr?.province) return;
     const f = geoToAddressFields(addr);
     const a = address.value;
     if (!a.province) a.province = f.province;
     if (!a.city) a.city = f.city;
     if (!a.district) a.district = f.district;
-    if (!a.streetLine1.trim()) a.streetLine1 = f.detail;
+    if (opts.overwriteDetail || !a.streetLine1.trim()) a.streetLine1 = f.detail;
     await autoPickCampus(f, `${f.detail} ${addr.formatted || ''} ${f.province}${f.city}${f.district}`);
 }
 
@@ -866,8 +872,9 @@ function onMarked(p: { lat: number; lng: number; address?: GeoAddress | null }) 
     markLng.value = p.lng;
     markPointOpen.value = false;
     // 没选地址簿（内联表单）时，用标点的逆地理结果带出省市区/详细地址/学校校区，
-    // 这样「先标点 → 自动出地址 → 只补门牌」即可，少一次手写地址的环节
-    if (!selectedAddress.value && p.address) void applyGeoToInlineAddress(p.address);
+    // 这样「先标点 → 自动出地址 → 只补门牌」即可，少一次手写地址的环节；
+    // 顾客主动在地图上换点 = 地址以新点为准，详细地址要覆盖（否则残留自动定位的路名）
+    if (!selectedAddress.value && p.address) void applyGeoToInlineAddress(p.address, { overwriteDetail: true });
 }
 // 内嵌新增表单（无地址时显示）
 const address = ref({ fullName: '', phoneNumber: '', streetLine1: '', streetLine2: '', city: '', province: '', district: '', postalCode: '', countryCode: 'CN', defaultShippingAddress: true });

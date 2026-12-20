@@ -9,6 +9,8 @@ const CACHE_KEY = 'geo_position_v1';
 const CACHE_TTL_MS = 10 * 60_000;
 /** 浏览器定位首次要弹授权，4s 在真实手机上经常提前判超时 */
 const LOCATION_TIMEOUT_MS = 8000;
+/** H5 兜底定位的可信精度上限（米）：超过即视为 IP/基站粗定位，不能用于自动填地址 */
+const LOCATION_MAX_ACCURACY_M = 1500;
 
 /** 读取 10 分钟内的定位缓存；过期/损坏返回 null */
 export function readCachedPosition(): GeoPoint | null {
@@ -63,12 +65,20 @@ export async function getCurrentPosition(force = false): Promise<GeoPoint | null
         const timer = setTimeout(() => finish(null), LOCATION_TIMEOUT_MS);
         uni.getLocation({
             type: 'gcj02',
-            isHighAccuracy: false,
+            // 浏览器定位要 GPS 精度：默认粗定位会把详细地址带到几百米外的路口
+            isHighAccuracy: true,
+            highAccuracyExpireTime: LOCATION_TIMEOUT_MS - 1000,
             success: (res: any) => {
                 clearTimeout(timer);
                 const lat = Number(res?.latitude);
                 const lng = Number(res?.longitude);
                 if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish(null);
+                // #ifdef H5
+                // uni-h5 在浏览器定位失败时会静默退回 IP 定位（精度几公里）：
+                // 这种坐标能算出城市，却会把详细地址填到隔壁街，自动填地址宁可不填
+                const accuracy = Number(res?.accuracy);
+                if (!Number.isFinite(accuracy) || accuracy > LOCATION_MAX_ACCURACY_M) return finish(null);
+                // #endif
                 cachePosition({ lat, lng });
                 finish({ lat, lng });
             },
@@ -129,7 +139,7 @@ export function pickMarkCenter(
 }
 
 
-/** 逆地理结果：省/市/区 + 街道门牌（用于收货地址「定位自动带出省市区」） */
+/** 逆地理结果：省/市/区 + 街道门牌 + 小区 POI（用于收货地址「定位自动带出省市区」） */
 export interface GeoAddress {
     province: string;
     city: string;
@@ -138,6 +148,10 @@ export interface GeoAddress {
     street: string;
     /** 完整可读地址（腾讯返回的推荐地址） */
     formatted: string;
+    /** 最近的住宅类 POI（小区/公寓/宿舍/楼栋）名称；没有则为空 */
+    poi?: string;
+    /** 回填详细地址用的文本：住宅 POI 优先，其次街道门牌，最后推荐地址 */
+    detail?: string;
 }
 
 /** 腾讯地图 Key：与 main.ts 共用构建期变量，未配置时逆地理直接跳过（表单仍可手填） */
@@ -161,18 +175,77 @@ function readReverseCache(point: GeoPoint): GeoAddress | null {
     return hit.value;
 }
 
-/** 腾讯逆地理返回体 → GeoAddress；字段缺失时降级为空串 */
-function toGeoAddress(payload: any): GeoAddress | null {
+/** 住宅类 POI 分类（腾讯 category 形如「住宅区:住宅小区」） */
+const POI_RESIDENTIAL_CATEGORY = /住宅|小区|宿舍|公寓/;
+/** 分类缺失时按名称兜底识别住宅/楼栋 */
+const POI_RESIDENTIAL_NAME = /(小区|花园|家园|公寓|宿舍|新村|号楼|栋|幢|苑)/;
+/** 楼栋级 POI 名称（如「长安路红旗小区-271栋」「XX花园3号楼」） */
+const POI_BUILDING_NAME = /(\d+\s*号楼|-\d+\s*(-\d+\s*)?栋|\d+\s*栋|幢)/;
+/** 超过该距离的 POI 不再认为是「脚下这栋」：GPS 误差可能把隔壁小区也算进来 */
+const POI_MAX_DISTANCE_M = 150;
+/** 同小区楼栋 POI 的取信距离：再远就可能选到隔壁楼栋 */
+const POI_BUILDING_MAX_DISTANCE_M = 60;
+
+/**
+ * 从腾讯逆地理（get_poi=1）里挑住宅 POI，优先精确到楼栋。
+ * - 只取住宅类：附近可能是政府机关/公司/餐饮，拿它们当详细地址会把顾客导到隔壁楼；
+ * - 有同一小区的楼栋 POI（如「XX小区-3栋」，≤60m）时用它，比只回填小区名更接近真实送达点。
+ */
+export function pickResidentialPoi(result: any, maxDistance = POI_MAX_DISTANCE_M): any | null {
+    const pois: any[] = Array.isArray(result?.pois) ? result.pois : [];
+    const candidates: Array<{ poi: any; title: string; distance: number }> = [];
+    for (const p of pois) {
+        const title = String(p?.title || '').trim();
+        if (!title) continue;
+        const category = String(p?.category || '');
+        if (!POI_RESIDENTIAL_CATEGORY.test(category) && !POI_RESIDENTIAL_NAME.test(title)) continue;
+        const distance = Number(p?._distance);
+        if (Number.isFinite(distance) && distance > maxDistance) continue;
+        candidates.push({ poi: p, title, distance: Number.isFinite(distance) ? distance : 0 });
+    }
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => a.distance - b.distance);
+    // 小区本体（标题不带楼栋号）优先作为「所属小区」
+    const compound = candidates.find(c => !POI_BUILDING_NAME.test(c.title));
+    if (!compound) return candidates[0].poi;
+    const building = candidates.find(c => c !== compound
+        && POI_BUILDING_NAME.test(c.title)
+        && c.title.includes(compound.title)
+        && c.distance <= POI_BUILDING_MAX_DISTANCE_M);
+    return (building || compound).poi;
+}
+
+/**
+ * 腾讯逆地理返回体 → GeoAddress；字段缺失时降级为空串。
+ * detail 优先住宅 POI：过去直接用「街道+门牌」，在地图上对准小区楼栋也会回填「政兴路」这种路名。
+ */
+export function toGeoAddress(payload: any): GeoAddress | null {
     const result = payload?.result;
     if (!result) return null;
     const comp = result.address_component || {};
-    const street = `${comp.street || ''}${comp.street_number || ''}`.trim();
+    const streetName = String(comp.street || '').trim();
+    const streetNumber = String(comp.street_number || '').trim();
+    // 腾讯的 street_number 常已含街道名（「多福街319号」），再拼一次会变成「多福街多福街319号」
+    const street = streetNumber
+        ? (streetName && !streetNumber.startsWith(streetName) ? `${streetName}${streetNumber}` : streetNumber)
+        : streetName;
+    const formatted = String(
+        result.formatted_addresses?.recommend || result.formatted_addresses?.rough || result.address || '',
+    ).trim();
+    let poi = String(pickResidentialPoi(result)?.title || '').trim();
+    // get_poi 没有住宅结果时，landmark_l2 若是小区名也能用（政府机关/写字楼等仍忽略）
+    if (!poi) {
+        const landmark = String(result.address_reference?.landmark_l2?.title || '').trim();
+        if (landmark && POI_RESIDENTIAL_NAME.test(landmark)) poi = landmark;
+    }
     return {
         province: String(comp.province || ''),
         city: String(comp.city || ''),
         district: String(comp.district || ''),
         street,
-        formatted: String(result.formatted_addresses?.recommend || result.address || ''),
+        formatted,
+        poi,
+        detail: poi || street || formatted,
     };
 }
 
@@ -194,7 +267,7 @@ function jsonpReverse(point: GeoPoint, key: string): Promise<any> {
         const timer = setTimeout(() => finish(null), REVERSE_TIMEOUT_MS);
         (window as any)[cb] = (payload: any) => finish(payload);
         script.onerror = () => finish(null);
-        script.src = `https://apis.map.qq.com/ws/geocoder/v1/?location=${point.lat},${point.lng}&key=${key}&get_poi=0&output=jsonp&callback=${cb}`;
+        script.src = `https://apis.map.qq.com/ws/geocoder/v1/?location=${point.lat},${point.lng}&key=${key}&get_poi=1&output=jsonp&callback=${cb}`;
         document.head.appendChild(script);
     });
 }
@@ -203,7 +276,7 @@ function jsonpReverse(point: GeoPoint, key: string): Promise<any> {
 function requestReverse(point: GeoPoint, key: string): Promise<any> {
     return new Promise<any>(resolve => {
         uni.request({
-            url: `https://apis.map.qq.com/ws/geocoder/v1/?location=${point.lat},${point.lng}&key=${key}&get_poi=0`,
+            url: `https://apis.map.qq.com/ws/geocoder/v1/?location=${point.lat},${point.lng}&key=${key}&get_poi=1`,
             timeout: REVERSE_TIMEOUT_MS,
             success: (res: any) => resolve(res?.data ?? null),
             fail: () => resolve(null),

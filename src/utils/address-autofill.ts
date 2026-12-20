@@ -92,10 +92,10 @@ export function pickBuilding(buildings: Array<{ id: any; name?: string }>, text 
 
 /**
  * 逆地理结果 → 省市区/详细地址的待填值（只补齐空字段，不覆盖顾客已写内容）。
- * 详细地址用「街道+门牌」；退化为推荐地址文本。
+ * 详细地址优先用 detail（住宅小区/楼栋 POI），其次街道门牌，最后推荐地址。
  */
 export function geoToAddressFields(
-    addr: { province?: string; city?: string; district?: string; street?: string; formatted?: string } | null,
+    addr: { province?: string; city?: string; district?: string; street?: string; formatted?: string; detail?: string } | null,
 ): { province: string; city: string; district: string; detail: string } {
     if (!addr) return { province: '', city: '', district: '', detail: '' };
     const province = String(addr.province || '').trim();
@@ -103,6 +103,6 @@ export function geoToAddressFields(
         province,
         city: String(addr.city || province).trim(),
         district: String(addr.district || '').trim(),
-        detail: String(addr.street || addr.formatted || '').trim().slice(0, 120),
+        detail: String(addr.detail || addr.street || addr.formatted || '').trim().slice(0, 120),
     };
 }

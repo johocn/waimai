@@ -70,17 +70,25 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
         const pmRes: any = await client.request('query { eligiblePaymentMethods { id name code isEligible eligibilityMessage } }');
         const methods: PayMethodInfo[] = pmRes?.eligiblePaymentMethods ?? [];
         const eligible = methods.filter((m) => m.isEligible);
-        const method = eligible.find((m) => m.code === 'wechatpay-yourbao-h5')
-            || eligible.find((m) => m.code === 'wechatpay')
-            || eligible[0];
+        // 微信兜底统一走公众号 JSAPI 档案（不再用 H5 支付产品）；没有微信档案才退回货到付款
+        const wxMethods = eligible.filter((m) => String(m.code).startsWith('wechatpay'));
+        const method = wxMethods.find((m) => m.code === 'wechatpay-jsapi') || wxMethods.find((m) => m.code === 'wechatpay')
+            || eligible.find((m) => m.code === 'cash-on-delivery');
         if (!method) return { status: 'fail', message: '', code };
-        // 平台适配层只认 wechatpay 等基础 code（wechatpay-yourbao-h5 等渠道专属 PM 需归一）
+        // 平台适配层只认 wechatpay 等基础 code（渠道专属 PM 如 wechatpay-jsapi 需归一）
         const handlerMethod = (method.code.startsWith('wechatpay') ? 'wechatpay' : method.code) as PaymentMethod;
 
-        // 4. 提交支付（wechatpay JSAPI 需 openid）
+        // 4. 提交支付（wechatpay JSAPI 需 openid：公众号网页授权登录已写入客户档案）
         const metadata: Record<string, any> = {};
         if (method.code.startsWith('wechatpay')) {
-            const openid = uni.getStorageSync('auth_openid');
+            let openid = uni.getStorageSync('auth_openid');
+            if (!openid) {
+                try {
+                    const cust: any = await client.request('query ActiveCustomer { activeCustomer { id customFields { wechatOpenid wechatMiniOpenid } } }');
+                    const cf = cust?.activeCustomer?.customFields || {};
+                    openid = cf.wechatOpenid || cf.wechatMiniOpenid || '';
+                } catch { /* 取不到交由后端报错 */ }
+            }
             if (openid) metadata.openid = openid;
         }
         const payRes: any = await client.request(`${ORDER_FRAGMENT}

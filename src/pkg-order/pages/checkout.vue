@@ -547,6 +547,7 @@ import { setOrderShippingAddress, setOrderShippingMethod, transitionOrderToState
 import { setDeliveryTarget, fetchZones, fetchBuildings, fetchSlots, fetchSchools } from '../../api/mutations/campus';
 import { createCustomerAddress, updateCustomerAddress, deleteCustomerAddress } from '../../api/mutations/address';
 import { handlePayment, type PaymentMethod } from '../../composables/usePayment';
+import { resumePay } from '../../utils/resume-pay';
 import { useTenantStore } from '../../stores/tenant';
 import { fetchStoreList, fetchProductListForChannel } from '../../api/queries/waimai';
 import { addItemToOrderInChannel } from '../../api/mutations/cart';
@@ -2283,9 +2284,40 @@ async function submitOrder() {
         // 选择「去标点」：打开选点面板，回来再提交
         if (!goOn) { markPointOpen.value = true; return; }
     }
-    submitting.value = true;
-    try {
+    // 上次支付未完成（订单已进入 ArrangingPayment）：直接走「续付」，
+    // 不再重复设置地址/配送/流转——那些接口只对 AddingItems 生效，重复调用会被后端拒绝，
+    // 顾客就会一直卡在「处理中/无法重新发起支付」。
+    if (String(cart.order?.state ?? '') === 'ArrangingPayment' && cart.order?.id && cart.order?.code) {
+        submitting.value = true;
         ui.showLoading();
+        try {
+            const res = await resumePay({
+                id: String(cart.order.id),
+                code: String(cart.order.code),
+                channelToken: currentChannelToken.value,
+                totalWithTax: Number(cart.order.totalWithTax ?? 0),
+            });
+            if (res.status === 'success' || res.status === 'pending') {
+                recordRecentItems();
+                uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(res.code || cart.order.code)}&status=${res.status}&token=${encodeURIComponent(storeMeta.value.channelToken || tenantStore.token || '')}` });
+                return;
+            }
+            if (res.status === 'blocked') {
+                uni.showToast({ title: locale.t('orders.payBlocked').replace('{n}', String(res.cartCount ?? 0)), icon: 'none' });
+                return;
+            }
+            ui.showToast(res.message || locale.t('checkout.payIncomplete'));
+        } catch (e: any) {
+            ui.showToast(e?.response?.errors?.[0]?.message || e.message);
+        } finally {
+            ui.hideLoading();
+            submitting.value = false;
+        }
+        return;
+    }
+    submitting.value = true;
+    ui.showLoading();
+    try {
         const ok = await prepareOrderAddressAndShipping();
         if (!ok) return;
         // 整单备注 + 餐具份数 + 发票：transition 前写入（总是调用，空值清残留）
@@ -2312,20 +2344,41 @@ async function submitOrder() {
                 : {}),
             ...invoiceFields,
         });
-        // Transition to ArrangingPayment
-        await transitionOrderToState('ArrangingPayment');
+        // Transition to ArrangingPayment（上次支付未完成时订单已是该状态，重复流转会被后端拒绝，直接续付）
+        if (String(cart.order?.state ?? '') !== 'ArrangingPayment') {
+            await transitionOrderToState('ArrangingPayment');
+        }
         // P4-4 下单埋点（订单已成立，进入支付环节）
         track('submit_order', { method: selectedPayment.value, code: cart.order?.code || '' });
         const pay = await payCurrentOrder(selectedPayment.value);
         // fail = 支付未完成（取消/失败/addPaymentToOrder 报错），不得伪装成功
-        if (pay.status === 'fail' || !pay.code) { if (!reauthing.value) ui.showToast(locale.t('checkout.payIncomplete')); return; }
+        if (pay.status === 'fail' || !pay.code) {
+            if (!reauthing.value) ui.showToast(locale.t('checkout.payIncomplete'));
+            // 已进入 ArrangingPayment 的订单保留，按钮复位后允许顾客重新发起支付/重新提交
+            await reloadActiveOrderQuietly();
+            return;
+        }
         // P4-4 支付成功埋点（success=已结算；pending=已调起收银台待回调）
         track('pay_success', { method: selectedPayment.value, code: pay.code, state: pay.status });
         recordRecentItems();
         uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(pay.code)}&status=${pay.status}&token=${encodeURIComponent(storeMeta.value.channelToken || tenantStore.token || '')}` });
-    } catch (e: any) { ui.showToast(e?.response?.errors?.[0]?.message || e.message); }
-    ui.hideLoading();
-    submitting.value = false;
+    } catch (e: any) {
+        ui.showToast(e?.response?.errors?.[0]?.message || e.message);
+    } finally {
+        // 必须复位：任何提前 return（地址/配送校验失败、支付取消）都不能把按钮永久锁在「处理中」
+        ui.hideLoading();
+        submitting.value = false;
+    }
+}
+
+/** 支付未完成/取消后刷新购物车单：保证按钮文案、金额与后端状态一致（失败静默） */
+async function reloadActiveOrderQuietly() {
+    try {
+        const res: any = await getActiveOrder();
+        if (res?.activeOrder) cart.setOrder(res.activeOrder);
+    } catch (e) {
+        console.warn('[checkout] reload active order failed', e);
+    }
 }
 
 /** 下单成功（含已调起待回调）：把本单商品写入「常买商品」，首页可一键加购 */
@@ -2390,7 +2443,7 @@ onLoad((q: any) => {
 }
 .goods-line { display: flex; gap: 20rpx; padding: 16rpx 0; border-bottom: 1rpx solid $border-color;
     &:last-child { border-bottom: none; }
-    &__img { border-radius: $radius-sm; overflow: hidden; flex-shrink: 0; }
+    &__img { width: 104rpx; height: 104rpx; border-radius: $radius-sm; overflow: hidden; flex-shrink: 0; }
     &__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
     &__name { font-size: 28rpx; color: $text-color; }
     &__opt { font-size: 22rpx; color: $text-color-secondary; }

@@ -279,6 +279,7 @@
       <button v-if="canAfterSale" class="action-btn" @click="goAfterSale">{{ $t('orderDetail.afterSaleBtn') }}</button>
       <button v-if="canInvoice" class="action-btn" @click="openInvoice">{{ $t('orderDetail.invoice') }}</button>
       <button v-if="canCancel" class="action-btn action-btn--ghost" @click="cancelOrder">{{ $t('orderDetail.cancelBtn') }}</button>
+      <button v-if="canRequestRefund" class="action-btn action-btn--ghost" @click="requestRefund">{{ $t('orderDetail.requestRefundBtn') }}</button>
       <button v-if="canReview" class="action-btn" @click="goOrderReview">{{ orderReview ? $t('orderDetail.orderReviewView') : $t('orderDetail.orderReviewBtn') }}</button>
       <button v-if="canReview" class="action-btn" @click="goReview">{{ $t('orderDetail.reviewBtn') }}</button>
       <button class="action-btn" @click="goSupportChat">{{ $t('orderDetail.supportChatBtn') }}</button>
@@ -587,9 +588,9 @@ const canAfterSale = computed(() =>
 const canInvoice = computed(() =>
     ['PaymentAuthorized', 'PaymentSettled', 'Shipped', 'Delivered'].includes(order.value?.state)
     && !order.value?.customFields?.invoiceApplied);
-// 已支付未取货也允许自助取消（与后端 cancel-guard.process.ts 一致）：
-// 履约在途（骑手已接单/外部运单已接/商户自配送/已送达）禁止，未取货（open/pending_dispatch 等）放行
-const IN_FLIGHT_HALL = ['grabbed', 'third_party', 'owned_dispatched', 'merchant_delivering'];
+// 已支付未取货也允许自助取消（与后端 cancel-guard.process.ts / cancelMyOrder 三处口径一致）：
+// 只有「已取餐 / 配送中 / 外部运单已接 / 商户自配送 / 已送达」禁止，其余（含骑手已接单未取货）放行
+const IN_FLIGHT_HALL = ['third_party', 'merchant_delivering'];
 const canCancel = computed(() => {
   const o = order.value;
   if (!o) return false;
@@ -597,10 +598,24 @@ const canCancel = computed(() => {
   if (!['PaymentAuthorized', 'PaymentSettled'].includes(o.state)) return false;
   const cf = o.customFields ?? {};
   if (cf.deliveredAt || cf.hallStatus === 'delivered') return false;
-  if (['assigned', 'in_progress'].includes(cf.deliveryStatus)) return false;
+  // 已取货/配送中/已推送外部运单：餐已在路上，后端同样拒绝，按钮必须一起收起来
+  if (cf.pickedUpAt) return false;
+  if (['in_progress', 'delivered'].includes(cf.deliveryStatus)) return false;
   const thirdPartyState = String(o.campusOrderDelivery?.state ?? cf.thirdPartyState ?? '');
-  if (['accepted', 'pickup'].includes(thirdPartyState)) return false;
+  if (cf.thirdPartyOrderId || ['accepted', 'pickup'].includes(thirdPartyState)) return false;
   return !IN_FLIGHT_HALL.includes(String(cf.hallStatus ?? ''));
+});
+// 已取消订单「再次发起退款」：仅针对「取消时支付还没结算」的窗口（payment.state=Cancelled）。
+// 已结算单取消走的是 refundAllPaid（payment.state=Settled，退款由后台负责/重试），不重复给入口。
+const canRequestRefund = computed(() => {
+  const o = order.value;
+  if (!o || String(o.state ?? '') !== 'Cancelled') return false;
+  const p = (o.payments ?? []).find(
+    (x: any) => /^wechatpay/i.test(String(x.method ?? '')) && String(x.state ?? '') === 'Cancelled',
+  );
+  if (!p) return false;
+  const st = String((p.metadata as any)?.wechatRefund?.status ?? '').toLowerCase();
+  return st !== 'success' && st !== 'processing';
 });
 const canReview = computed(() => ['Delivered', 'Completed'].includes(order.value?.state));
 // 待付款续付：已提交但未完成支付的订单可直接拉起收银台（与订单列表同款能力）
@@ -1061,7 +1076,87 @@ function confirmReceive() {
         }
     });
 }
-function cancelOrder() { uni.showModal({ title: locale.t('orderDetail.cancelBtn'), content: locale.t('orderDetail.cancelConfirm'), success: async (r: any) => { if (r.confirm) { try { const client = getGraphQLClient(); await client.request(`mutation CancelMyOrder($orderId: ID!) { cancelMyOrder(orderId: $orderId) { id state } }`, { orderId: order.value.id }); uni.showToast({ title: locale.t('orderDetail.cancelled') }); order.value.state = 'Cancelled'; stopRiderPolling(); } catch (e: any) { uni.showToast({ title: e?.response?.errors?.[0]?.message || e.message, icon: 'none' }); } } } }); }
+function cancelOrder() {
+  uni.showModal({
+    title: locale.t('orderDetail.cancelBtn'),
+    content: locale.t('orderDetail.cancelConfirm'),
+    success: async (r: any) => {
+      if (!r.confirm) return;
+      uni.showLoading({ title: locale.t('orderDetail.cancelling'), mask: true });
+      try {
+        const client = getGraphQLClient();
+        // cancelMyOrder 返回 Order!（失败是 GraphQL 错误），成功也必须以服务端 state 为准：
+        // 之前直接乐观改本地 state，后端没真正取消时页面会假装已取消（退款/订单状态全对不上）
+        const res: any = await client.request(
+          `mutation CancelMyOrder($orderId: ID!) { cancelMyOrder(orderId: $orderId) { id state } }`,
+          { orderId: order.value.id },
+        );
+        const ret = res?.cancelMyOrder;
+        await reloadOrder();
+        if (String(ret?.state ?? order.value?.state ?? '') === 'Cancelled') {
+          stopRiderPolling();
+          const paid = Number(order.value?.totalWithTax ?? 0) > 0;
+          uni.showToast({
+            title: paid ? locale.t('orderDetail.cancelRefundHint') : locale.t('orderDetail.cancelled'),
+            icon: 'none',
+            duration: 2200,
+          });
+        } else {
+          uni.showToast({ title: locale.t('orderDetail.cancelFail'), icon: 'none' });
+        }
+      } catch (e: any) {
+        uni.showToast({ title: e?.response?.errors?.[0]?.message || e.message || locale.t('orderDetail.cancelFail'), icon: 'none' });
+        await reloadOrder();
+      } finally {
+        uni.hideLoading();
+      }
+    },
+  });
+}
+// 再次发起退款：取消时微信已扣款但未退回时，顾客可自助重发（服务端幂等）
+function requestRefund() {
+  const o = order.value;
+  if (!o?.id) return;
+  uni.showModal({
+    title: locale.t('orderDetail.requestRefundBtn'),
+    content: locale.t('orderDetail.requestRefundConfirm'),
+    success: async (r: any) => {
+      if (!r.confirm) return;
+      uni.showLoading({ title: locale.t('orderDetail.requestRefunding'), mask: true });
+      try {
+        const client = getGraphQLClient();
+        const res: any = await client.request(
+          `mutation RequestOrderRefund($orderId: ID!) {
+             wechatpayRequestOrderRefund(orderId: $orderId) { status refundId outRefundNo amount message }
+           }`,
+          { orderId: o.id },
+        );
+        const ret = res?.wechatpayRequestOrderRefund;
+        const status = String(ret?.status ?? '');
+        const toastMap: Record<string, string> = {
+          success: locale.t('orderDetail.requestRefundDone'),
+          processing: locale.t('orderDetail.requestRefundDone'),
+          already: locale.t('orderDetail.requestRefundAlready'),
+          no_need: locale.t('orderDetail.requestRefundNoNeed'),
+        };
+        // 以服务端结果为准刷新，拿到最新的 payment.metadata.wechatRefund 决定按钮是否继续展示
+        await reloadOrder();
+        uni.showToast({
+          title: toastMap[status] ?? ret?.message ?? locale.t('orderDetail.requestRefundFail'),
+          icon: 'none',
+          duration: 2600,
+        });
+      } catch (e: any) {
+        uni.showToast({
+          title: e?.response?.errors?.[0]?.message || e.message || locale.t('orderDetail.requestRefundFail'),
+          icon: 'none',
+        });
+      } finally {
+        uni.hideLoading();
+      }
+    },
+  });
+}
 // 订单级评价（一单一评）：送达后加载已有评价，决定按钮文案
 async function loadOrderReview() {
     if (!order.value?.id) return;

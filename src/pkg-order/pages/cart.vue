@@ -782,11 +782,12 @@ async function load() {
   if (!authStore.isLoggedIn && !getSessionToken()) {
     groups.value = [];
     addons.value = {};
+    cart.clearCart();
     return;
   }
   loading.value = true;
   try {
-    const stores = await fetchStoreList().catch(() => [] as any[]);
+    const stores = (await fetchStoreList().catch(() => [] as any[])).filter((s: any) => !!s?.channelToken);
     const results = await Promise.allSettled(
       stores.map(async (s: any) => {
         const res: any = await getActiveOrderForChannel(s.channelToken);
@@ -830,6 +831,8 @@ async function load() {
       }
     }
     writeLinePrices(snap);
+    // 各店后端均无 activeOrder（已下单/已失效）：清掉本地残留，避免菜单/角标继续显示 1 件
+    if (!groups.value.length) cart.clearCart();
   } finally {
     loading.value = false;
   }
@@ -1052,6 +1055,10 @@ async function goCheckout(g: CartGroup) {
   }
   if (gapFen(g) > 0) {
     uni.showToast({ title: locale.t('cart.minGap').replace('{d}', yuan(gapFen(g))), icon: 'none' });
+    return;
+  }
+  if (!g.token) {
+    uni.showToast({ title: locale.t('menu.shopNotFound'), icon: 'none' });
     return;
   }
   await tenant.switchTenant(g.token);

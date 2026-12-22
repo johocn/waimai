@@ -128,7 +128,12 @@ writeFileSync(
 );
 const pkgName = `waimai-h5-${ts}.tgz`;
 const pkgPath = path.join(tmpdir(), pkgName);
-sh(`tar -czf "${pkgPath}" -C "${stage}" .`);
+// Windows 下 PATH 可能先命中 Git 自带 GNU tar：它把 "C:\\..." 当远程主机（host:path）导致
+// 「Cannot connect to C: resolve failed」。显式用系统 bsdtar，保证盘符路径按本地文件处理。
+const tarBin = process.platform === "win32" && existsSync("C:\\Windows\\System32\\tar.exe")
+  ? '"C:\\Windows\\System32\\tar.exe"'
+  : "tar";
+sh(`${tarBin} -czf "${pkgPath}" -C "${stage}" .`);
 rmSync(stage, { recursive: true, force: true });
 
 console.log(`[deploy] 上传 ${pkgName} → ${HOST}:/tmp/`);

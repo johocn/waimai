@@ -1,5 +1,11 @@
 <template>
     <view class="menu-page" :class="{ dark: theme === 'dark' }">
+        <!-- 自定义导航栏：左上角显式返回外卖主页（H5 直接打开店铺链接时无页面栈也能回） -->
+        <view class="navbar" :style="{ paddingTop: statusBarHeight + 'px' }">
+            <view class="nav-back" @tap="goHome"><text class="nav-back__ico">‹</text></view>
+            <text class="nav-title">{{ shopName }}</text>
+            <view class="nav-back nav-back--ghost"></view>
+        </view>
         <view class="hero"></view>
         <!-- 店铺信息卡（浮出压橙头） -->
         <view class="shopcard">
@@ -532,6 +538,7 @@ import { recordFootprint } from '../../utils/footprint';
 import { rememberVariant, resolvePreferredVariant } from '../../utils/sku-memory';
 import { readTasteProfile, tasteHits, tasteLabels, hasTaste } from '../../utils/taste-profile';
 import { decodeDish, encodeDish, dishQuery } from '../../utils/share-dish';
+import { isShopChannelToken } from '../../api/client';
 
 const tenant = useTenantStore();
 const cart = useCartStore();
@@ -541,6 +548,22 @@ const locale = useLocaleStore();
 const shopToken = ref('');
 const shopRoutes = ref('');
 const shopName = ref(locale.t('menu.defaultShop'));
+/** 自定义导航栏：状态栏高度（H5 为 0），避免标题被刘海/状态栏遮挡 */
+const statusBarHeight = ref(0);
+try { statusBarHeight.value = Number(uni.getSystemInfoSync().statusBarHeight) || 0; } catch { statusBarHeight.value = 0; }
+
+/**
+ * 返回外卖主页：优先页面栈返回（保留来源页）；
+ * H5 直接打开店铺链接 / 从消息通知进入时没有上一页，兜底 switchTab 到首页，避免点了没反应。
+ */
+function goHome() {
+    const pages = getCurrentPages();
+    if (pages.length > 1) {
+        uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/index', fail: () => uni.reLaunch({ url: '/pages/home/index' }) }) });
+        return;
+    }
+    uni.switchTab({ url: '/pages/home/index', fail: () => uni.reLaunch({ url: '/pages/home/index' }) });
+}
 const routesText = ref(locale.t('menu.defaultDelivery'));
 const promoText = ref('');
 const storeInfo = ref<any>(null);
@@ -1167,15 +1190,25 @@ function distPct(count: number) {
 onLoad(async (q: any) => {
     initTheme();
     tasteProfile.value = readTasteProfile();
-    shopToken.value = q?.token ?? '';
+    // 好友分享的菜品：解码后待商品加载完成再定位高亮（分享链接可能不带 token，用菜品里携带的店铺 token 兜底）
+    const dish = decodeDish(q?.d ?? '');
+    sharedDish.value = dish ? { variantId: dish.variantId, name: dish.name } : null;
+    const qToken = q?.token ? decodeURIComponent(String(q.token)) : '';
+    const lastStoreToken = String(uni.getStorageSync('waimai_last_store_token') || '');
+    shopToken.value = qToken
+        || (dish?.token && isShopChannelToken(dish.token) ? dish.token : '')
+        || (isShopChannelToken(lastStoreToken) ? lastStoreToken : '');
+    if (!isShopChannelToken(shopToken.value)) {
+        // 缺店铺 token / 拿到站点默认渠道：不能按默认渠道价加载商品与购物车
+        uni.showToast({ title: locale.t('menu.shopNotFound'), icon: 'none' });
+        setTimeout(() => uni.switchTab({ url: '/pages/home/index', fail: () => uni.reLaunch({ url: '/pages/home/index' }) }), 800);
+        return;
+    }
     shopRoutes.value = decodeURIComponent(q?.routes ?? '');
     shopName.value = decodeURIComponent(q?.name ?? '') || locale.t('menu.defaultShop');
     routesText.value = routeText(shopRoutes.value.split(',').filter(Boolean));
     promoText.value = decodeURIComponent(q?.promo ?? '');
     productQuery.value = decodeURIComponent(q?.q ?? '');
-    // 好友分享的菜品：解码后待商品加载完成再定位高亮
-    const dish = decodeDish(q?.d ?? '');
-    sharedDish.value = dish ? { variantId: dish.variantId, name: dish.name } : null;
     const pendingAdd = q?.add ? String(q.add) : '';
     // 常买店铺：首页会带 cid 直接记；直接进店时等 storeInfo 匹配到 channelId 再记（下方 then）
     const cid = q?.cid ? String(q.cid) : '';
@@ -1197,9 +1230,13 @@ onLoad(async (q: any) => {
     void loadShopAds();
     void loadLockerInfo();
     try {
-        // 恢复本店已加购的 activeOrder（切渠道后 session 内该渠道购物车）
-        const active: any = await getActiveOrder().catch(() => null);
-        if (active?.activeOrder) cart.setOrder(active.activeOrder);
+        // 恢复本店已加购的 activeOrder（切渠道后 session 内该渠道购物车）；
+        // 后端已无 activeOrder（已下单/已失效）时清掉本地残留，避免返回后购物车仍显示 1 件
+        try {
+            const active: any = await getActiveOrder();
+            if (active?.activeOrder && Number(active.activeOrder.totalQuantity ?? 0) > 0) cart.setOrder(active.activeOrder);
+            else cart.clearCart();
+        } catch { /* 网络失败保留本地现状 */ }
         products.value = await fetchProductList();
         menuReady = true;
         void loadDailyStock();
@@ -1529,7 +1566,19 @@ async function syncSoldOut(): Promise<void> {
     }
 }
 // 从购物车/详情返回、切后台再回来时同步一次售罄状态
-onShow(() => { void syncSoldOut(); });
+onShow(() => {
+    void syncSoldOut();
+    // 从结算/支付结果页返回时刷新本店 activeOrder：已下单则清空本地残留购物车（数量不再显示 1）
+    if (menuReady && isShopChannelToken(shopToken.value)) void refreshActiveCart();
+});
+
+async function refreshActiveCart(): Promise<void> {
+    try {
+        const res: any = await getActiveOrder();
+        if (res?.activeOrder && Number(res.activeOrder.totalQuantity ?? 0) > 0) cart.setOrder(res.activeOrder);
+        else cart.clearCart();
+    } catch { /* 忽略网络抖动 */ }
+}
 
 function goodLowStock(g: any): boolean {
     const variants: any[] = g?.variants ?? [];
@@ -1798,6 +1847,12 @@ function goCheckout() {
     --w-cart: #0d0d0f;
 }
 /* ── 橙头 + 浮出信息卡（版式 A） ── */
+/* 自定义导航栏（navigationStyle: custom）：背景与 hero 同色，连成一片 */
+.navbar { display: flex; align-items: center; gap: 16rpx; height: 88rpx; padding: 0 24rpx; background: $brand; position: relative; z-index: 10; }
+.nav-back { width: 56rpx; height: 56rpx; border-radius: 999rpx; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.18); }
+.nav-back--ghost { background: transparent; }
+.nav-back__ico { color: #fff; font-size: 44rpx; line-height: 1; margin-top: -4rpx; }
+.nav-title { flex: 1; text-align: center; color: #fff; font-size: 30rpx; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hero { height: 96rpx; background: $brand; flex-shrink: 0; }
 .shopcard { margin: -72rpx 24rpx 0; background: var(--w-surface); border-radius: $radius-card; padding: 24rpx; position: relative; flex-shrink: 0; box-shadow: 0 8rpx 24rpx rgba(0, 0, 0, 0.08); }
 .shop-top { display: flex; gap: 20rpx; align-items: flex-start; }

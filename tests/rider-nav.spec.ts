@@ -6,7 +6,7 @@ import {
     pickGroupNavOrder,
     pickGroupNavTarget,
     trackMapView,
-} from '../src/pkg-rider/rider-nav';
+} from '../src/modules/nav';
 
 const labels = { store: '取货店铺', handover: '交接点', building: '收货楼栋' };
 const r3 = {
@@ -85,6 +85,16 @@ describe('buildQqFullNavUrl', () => {
         const url = buildQqFullNavUrl({ ...r3, buildingName: null, storeName: null }, 'KEY', labels);
         expect(url).toContain(encodeURIComponent('收货楼栋'));
         expect(url).toContain(encodeURIComponent('取货店铺'));
+    });
+
+    it('传入骑手定位时带上 from/fromcoord（H5 起点兜底）', () => {
+        const url = buildQqFullNavUrl(r3, 'KEY', labels, { lat: 29.9, lng: 119.9, name: '我的位置' });
+        expect(url).toContain('fromcoord=29.9,119.9');
+        expect(url).toContain(`from=${encodeURIComponent('我的位置')}`);
+        // 起点不能顶掉途经点与终点
+        expect(url).toContain('tocoord=30.01,120.01');
+        expect(url).toContain('viacoord=30,120');
+        expect(buildQqFullNavUrl(r3, 'KEY', labels)).not.toContain('fromcoord=');
     });
 });
 

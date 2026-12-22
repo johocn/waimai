@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { getAuthMethods, getSsoProviders } from '../api/queries/channel';
+import { setCachedChannelToken } from '../api/client';
 
 /**
  * waimai 精简版 tenant store（对比 vshop：去掉模板库/shopContent/五级合并，waimai 用不到）。
@@ -46,6 +47,9 @@ export const useTenantStore = defineStore('tenant', () => {
             : (isUsableChannelToken(envToken) ? envToken : 'default');
         tenantCode.value = code;
         token.value = code === 'default' ? '' : code;
+        // 缓存有效渠道 token：闸门兜底放行时 tenantStore.token 可能仍为空，
+        // getShopApiHeaders() 会回退到这个缓存，避免空 token 落到 default channel 按错价计价。
+        if (token.value) setCachedChannelToken(token.value);
         tenantReady.value = true;
     }
 

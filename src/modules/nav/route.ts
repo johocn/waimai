@@ -1,22 +1,7 @@
 /**
- * 骑手端导航纯函数：组卡目标选择、腾讯全程导航链接、路线面板当前站。
- * 从 rider-delivering.vue 抽出，便于单测覆盖（页面只做 uni API 调用与环境取值）。
+ * 导航模块 · 多单路线（纯函数，可单测）：组卡导航目标选择、路线面板当前站、地图视野。
+ * 页面只做 uni API 调用与环境取值，所有分支逻辑都在这里，便于单测覆盖。
  */
-
-export interface RiderNavPoint {
-    lat: number;
-    lng: number;
-    name: string;
-}
-
-export interface QqNavLabels {
-    /** 店铺取货点兜底名 */
-    store: string;
-    /** 交接点兜底名 */
-    handover: string;
-    /** 收货楼栋兜底名 */
-    building: string;
-}
 
 const ALIVE = ['assigned', 'in_progress'];
 
@@ -28,38 +13,6 @@ function deliveryStatus(order: any): string {
 export function pickGroupNavOrder(orders: any[] | null | undefined): any | null {
     const alive = (orders ?? []).filter(o => ALIVE.includes(deliveryStatus(o)));
     return alive.find(o => deliveryStatus(o) === 'assigned') ?? alive[0] ?? null;
-}
-
-function toPoint(lat: any, lng: any, name: string): RiderNavPoint | null {
-    const a = lat == null || lat === '' ? NaN : Number(lat);
-    const b = lng == null || lng === '' ? NaN : Number(lng);
-    return Number.isFinite(a) && Number.isFinite(b) ? { lat: a, lng: b, name } : null;
-}
-
-/**
- * 腾讯地图全程导航链接：未取货时把取货点作为唯一途经点（先取后送）。
- * 返回空串表示目标点缺失，调用方应提示并保留逐段导航。
- */
-export function buildQqFullNavUrl(nav: any, key: string, labels: QqNavLabels): string {
-    if (!key) return '';
-    const relay = ['R1', 'R2'].includes(String(nav?.fulfillmentRoute ?? ''));
-    const secondLeg = nav?.leg != null ? Number(nav.leg) === 2 : !!nav?.isSecondLeg;
-    const picked = String(nav?.deliveryStatus ?? '') === 'in_progress';
-    const store = toPoint(nav?.storeLat, nav?.storeLng, nav?.storeName || labels.store);
-    const handover = toPoint(
-        nav?.handoverPointLat,
-        nav?.handoverPointLng,
-        nav?.handoverPointName || labels.handover,
-    );
-    // 第一段送达交接点、第二段送达楼栋；未取货时把取货点作为途经点（先取后送）
-    const building = toPoint(nav?.buildingLat, nav?.buildingLng, nav?.buildingName || labels.building);
-    const target = relay && !secondLeg ? handover : building;
-    const via = picked ? null : secondLeg ? handover : store;
-    if (!target) return '';
-    const enc = encodeURIComponent;
-    let url = `https://apis.map.qq.com/uri/v1/routeplan?type=drive&to=${enc(target.name)}&tocoord=${target.lat},${target.lng}&referer=${enc(key)}`;
-    if (via) url += `&via=${enc(via.name)}&viacoord=${via.lat},${via.lng}`;
-    return url;
 }
 
 /** 当前应导航的站：站点减少（取货/送达完成）时回退到最后一站，避免索引越界 */

@@ -34,15 +34,20 @@ import { useCartStore } from '../../stores/cart';
 import { useLocaleStore } from '../../stores/locale';
 import { useTenantStore } from '../../stores/tenant';
 import { addItemToOrder } from '../../api/mutations/cart';
-import { getOrderByCode } from '../../api/queries/order';
+import { getOrderByCode, resolveOrderChannelToken } from '../../api/queries/order';
+import { isShopChannelToken } from '../../api/client';
 import { resumePay } from '../../utils/resume-pay';
-import { classifyPayOutcome } from '../../utils/pay-status';
+import { classifyOrderPayOutcome, isCodOrder } from '../../utils/pay-status';
 
 const cart = useCartStore();
 const locale = useLocaleStore();
 const tenant = useTenantStore();
 
+/** 首屏渠道解析与状态查询的 Promise：onShow 回填未购买行前先等它完成，避免回填到默认渠道 */
+let channelReady: Promise<void> = Promise.resolve();
+
 onShow(async () => {
+    await channelReady;
     const pending = [...cart.pendingLines];
     if (pending.length === 0) return;
     // 进入本页代表本次结算已结束：未勾选行（未购买）必须回填，不能丢弃
@@ -66,7 +71,10 @@ const paying = ref(false);
 /** 订单所属店铺渠道（checkout 透传；缺省用当前租户渠道） */
 const channelToken = ref('');
 
+/** 货到付款订单已提交（PaymentAuthorized 即完成，不等微信回调） */
+const codSuccess = computed(() => status.value === 'success' && isCodOrder(firstOrder.value));
 const statusText = computed(() => {
+    if (codSuccess.value) return locale.t('payResult.stCodSuccess');
     switch (status.value) {
         case 'success': return locale.t('payResult.stSuccess');
         case 'pending': return locale.t('payResult.stPending');
@@ -75,6 +83,7 @@ const statusText = computed(() => {
     }
 });
 const statusHint = computed(() => {
+    if (codSuccess.value) return locale.t('payResult.codSuccessHint');
     if (status.value === 'pending') return locale.t('payResult.pendingHint');
     if (status.value === 'unpaid') return locale.t('payResult.unpaidHint');
     return '';
@@ -85,7 +94,7 @@ onLoad((query: any) => {
     const qs = String(query?.status || '');
     status.value = (['success', 'pending', 'unpaid', 'fail'].includes(qs) ? qs : 'pending') as PayStatus;
     channelToken.value = query?.token ? decodeURIComponent(String(query.token)) : '';
-    if (channelToken.value) void tenant.switchTenant(channelToken.value);
+    if (isShopChannelToken(channelToken.value)) void tenant.switchTenant(channelToken.value);
     // 兼容单订单 code 参数 与 多订单 codes 参数（逗号分隔）
     const single = query?.code;
     const multi = query?.codes;
@@ -94,8 +103,21 @@ onLoad((query: any) => {
     } else if (multi) {
         orderCodes.value = String(multi).split(',').filter(Boolean);
     }
-    void refreshStatus(false);
+    channelReady = initChannelAndRefresh();
 });
+
+/** 缺店铺 token（如从订单列表跳转/刷新）时先解析订单所属店铺渠道，再查状态/续付，避免落默认渠道按 25 元重算 */
+async function initChannelAndRefresh() {
+    if (!isShopChannelToken(channelToken.value)) {
+        const code = orderCodes.value[0] || '';
+        const resolved = code ? await resolveOrderChannelToken(code).catch(() => '') : '';
+        if (isShopChannelToken(resolved)) {
+            channelToken.value = resolved;
+            await tenant.switchTenant(resolved);
+        }
+    }
+    await refreshStatus(false);
+}
 
 /**
  * 主动查询订单真实状态：
@@ -107,7 +129,7 @@ async function refreshStatus(showToast: boolean) {
     if (checking.value || !orderCodes.value.length) return;
     checking.value = true;
     let fetched = 0;
-    const states: string[] = [];
+    const orders: any[] = [];
     for (const code of orderCodes.value) {
         try {
             const res: any = await getOrderByCode(code);
@@ -115,13 +137,13 @@ async function refreshStatus(showToast: boolean) {
             if (!o) continue;
             fetched++;
             if (!firstOrder.value) firstOrder.value = o;
-            states.push(String(o.state ?? ''));
+            orders.push(o);
         } catch (e) {
             console.warn('[pay-result] query order state failed', code, e);
         }
     }
     if (fetched > 0) {
-        status.value = classifyPayOutcome(states);
+        status.value = classifyOrderPayOutcome(orders);
         if (showToast) uni.showToast({ title: locale.t('payResult.refreshDone'), icon: 'none' });
     } else if (showToast) {
         uni.showToast({ title: locale.t('payResult.refreshFail'), icon: 'none' });
@@ -137,10 +159,18 @@ async function rePay() {
     paying.value = true;
     uni.showLoading({ title: locale.t('payResult.repaying'), mask: true });
     try {
+        let payToken = channelToken.value || (isShopChannelToken(tenant.token) ? tenant.token : '');
+        if (!isShopChannelToken(payToken)) {
+            payToken = await resolveOrderChannelToken(String(o.code || orderCodes.value[0] || '')).catch(() => '');
+            if (isShopChannelToken(payToken)) {
+                channelToken.value = payToken;
+                await tenant.switchTenant(payToken);
+            }
+        }
         const res = await resumePay({
             id: String(o.id),
             code: String(o.code || orderCodes.value[0] || ''),
-            channelToken: channelToken.value || tenant.token,
+            channelToken: payToken,
             totalWithTax: Number(o.totalWithTax),
         });
         if (res.status === 'blocked') {
@@ -168,7 +198,8 @@ async function rePay() {
 
 function viewOrder(code: string) {
     if (!code) return;
-    uni.redirectTo({ url: '/pkg-order/pages/order-detail?code=' + code });
+    const token = channelToken.value ? '&token=' + encodeURIComponent(channelToken.value) : '';
+    uni.redirectTo({ url: '/pkg-order/pages/order-detail?code=' + code + token });
 }
 function goHome() {
     uni.switchTab({ url: '/pages/home/index' });

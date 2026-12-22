@@ -145,7 +145,7 @@
         <view class="rider__avatar"><text>{{ $t('orderDetail.riderAvatar') }}</text></view>
         <view class="rider__info">
           <text class="rider__name">{{ rider.realName }}</text>
-          <text class="rider__sub">{{ $t('orderDetail.credit').replace('{n}', String(rider.credit ?? '—')) }}<text v-if="['R1','R2'].includes(campusRoute)">{{ $t('orderDetail.relayRider') }}</text></text>
+          <text class="rider__sub">{{ $t('orderDetail.credit').replace('{n}', String(rider.credit ?? '—')) }}{{ riderRoleText }}</text>
           <!-- 配送中补充实时距离与预计送达（后端 campusOrderRider 字段，缺失则不展示） -->
           <view class="rider__meta" v-if="rider.distanceMeters != null || rider.etaMinutes != null">
             <text v-if="rider.distanceMeters != null">{{ $t('orderDetail.riderDistance').replace('{n}', distanceText(rider.distanceMeters)) }}</text>
@@ -274,6 +274,8 @@
       <text class="invoice-card__hint">{{ $t('orderDetail.invoiceMailHint') }}</text>
     </view>
     <view class="order-detail__actions">
+      <!-- 支付已取消：明确告知该单无法续付，引导重新下单（reorder 按钮已在下方） -->
+      <view v-if="payCancelled" class="pay-cancelled-tip">{{ $t('orderDetail.payCancelledTip') }}</view>
       <button v-if="canPayNow" class="action-btn action-btn--primary" @click="onPayNow">{{ $t('orderDetail.payNow') }}</button>
       <button v-if="canReceive" class="action-btn action-btn--primary" @click="confirmReceive">{{ $t('orderDetail.receiveBtn') }}</button>
       <button v-if="canAfterSale" class="action-btn" @click="goAfterSale">{{ $t('orderDetail.afterSaleBtn') }}</button>
@@ -392,7 +394,10 @@
 <script setup lang="ts">
 import { fmtUser } from '../../utils/datetime';
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { getOrderByCode, getOrdersForChannel } from '../../api/queries/order';
+import { onUnload } from '@dcloudio/uni-app';
+import { getOrderByCode, getOrdersForChannel, resolveOrderChannelToken } from '../../api/queries/order';
+import { isShopChannelToken } from '../../api/client';
+import { isReopenablePayState } from '../../utils/pay-status';
 import { getPaymentSchedule } from '../../api/queries/paymentSchedule';
 import { getOrderPackages } from '../../api/queries/package';
 import { addItemToOrder } from '../../api/mutations/cart';
@@ -618,8 +623,24 @@ const canRequestRefund = computed(() => {
   return st !== 'success' && st !== 'processing';
 });
 const canReview = computed(() => ['Delivered', 'Completed'].includes(order.value?.state));
-// 待付款续付：已提交但未完成支付的订单可直接拉起收银台（与订单列表同款能力）
-const canPayNow = computed(() => String(order.value?.state ?? '') === 'ArrangingPayment');
+// 待付款续付：已提交未支付，或微信收银台取消后停在 PaymentAuthorized（可重开收银台）
+const canPayNow = computed(() => {
+  const st = String(order.value?.state ?? '');
+  return st === 'ArrangingPayment' || isReopenablePayState(order.value);
+});
+/** 本单所属店铺渠道 token：详情页可能从聚合列表/分享进入（全局 tenant 是默认渠道），续付必须按本单店铺渠道 */
+const orderChannelToken = ref('');
+let prevTenantToken = '';
+// 支付已取消（PaymentAuthorized 但 payment.state=Cancelled）：该单已无法续付，明确提示并引导重新下单
+const payCancelled = computed(() => {
+  const o = order.value;
+  if (!o) return false;
+  if (!['PaymentAuthorized', 'ArrangingPayment'].includes(String(o.state ?? ''))) return false;
+  const payments: any[] = o.payments ?? [];
+  // 切换支付方式后旧支付会变成 Cancelled，但只要还有生效中的支付（如 COD Authorized）就不是支付已取消
+  if (payments.some((x: any) => ['Authorized', 'Settled'].includes(String(x.state ?? '')))) return false;
+  return payments.some((x: any) => String(x.state ?? '') === 'Cancelled');
+});
 function onPayNow() {
   const o = order.value;
   if (!o?.id) return;
@@ -630,7 +651,13 @@ function onPayNow() {
     success: async (r: any) => {
       if (!r.confirm) return;
       uni.showLoading({ title: locale.t('orders.paying'), mask: true });
-      const res = await resumePay({ id: o.id, code: o.code, channelToken: tenant.token, totalWithTax: o.totalWithTax });
+      let payToken = orderChannelToken.value
+        || (isShopChannelToken(tenant.token) ? tenant.token : '');
+      if (!payToken) {
+        payToken = await resolveOrderChannelToken(String(o.code || '')).catch(() => '');
+        if (payToken) orderChannelToken.value = payToken;
+      }
+      const res = await resumePay({ id: o.id, code: o.code, channelToken: payToken, totalWithTax: o.totalWithTax });
       uni.hideLoading();
       if (res.status === 'blocked') {
         uni.showModal({
@@ -644,7 +671,7 @@ function onPayNow() {
         uni.showToast({ title: res.message || locale.t('orders.payFail'), icon: 'none' });
         return;
       }
-      uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(res.code || o.code)}&status=${res.status}` });
+      uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(res.code || o.code)}&status=${res.status}&token=${encodeURIComponent(payToken || '')}` });
     },
   });
 }
@@ -741,9 +768,32 @@ const dispatching = computed(() => {
 });
 const riderHint = computed(() => {
     const cf = order.value?.customFields;
-    if (isNoRiderFinal(cf?.hallStatus ?? null)) return locale.t('orderDetail.hintNoRider');
+    const hs = String(cf?.hallStatus ?? '').toLowerCase();
+    if (isNoRiderFinal(hs)) return locale.t('orderDetail.hintNoRider');
     if (dispatching.value) return locale.t('orderDetail.hintDispatching');
+    if (hs === 'pending_merchant') return locale.t('orderDetail.hintPendingMerchant');
+    if (hs === 'accepted') return locale.t('orderDetail.hintCooking');
+    if (hs === 'owned_pool') return locale.t('orderDetail.hintOwnedPool');
+    if (hs === 'third_party' || hs === 'pending_dispatch') return locale.t('orderDetail.hintThirdParty');
+    if (hs === 'open') return ['R1', 'R2'].includes(campusRoute.value)
+        ? locale.t('orderDetail.hintHandoverWaiting')
+        : locale.t('orderDetail.hintWaiting');
+    if (hs === 'owned_dispatched' || cf?.deliveryStatus === 'assigned') return locale.t('orderDetail.hintRiderComing');
+    if (cf?.deliveryStatus === 'in_progress') return locale.t('orderDetail.hintDelivering');
     return locale.t('orderDetail.hintWaiting');
+});
+/** 骑手角色：R1/R2 第一段自营骑手与第二段接力传信者必须区分 */
+const riderRoleText = computed(() => {
+    const hs = String(order.value?.customFields?.hallStatus ?? '').toLowerCase();
+    const plan = String(order.value?.campusOrderDelivery?.deliveryPlan ?? '');
+    if (['R1', 'R2'].includes(campusRoute.value)) {
+        // 第二段阶段（open/grabbed/delivered）骑手是接力传信者，其余在途态是第一段自营骑手
+        return ['open', 'grabbed', 'delivered'].includes(hs)
+            ? locale.t('orderDetail.relayRider')
+            : locale.t('orderDetail.firstLegRider');
+    }
+    if (plan === 'owned') return locale.t('orderDetail.ownedRider');
+    return '';
 });
 /** 距离展示：<1km 用米（取整），否则公里保留 1 位 */
 function distanceText(meters: number): string {
@@ -813,6 +863,15 @@ function callCourier(phone: string) {
 onMounted(async () => {
     const pages = getCurrentPages(); const page = pages[pages.length - 1] as any;
     const code = page?.options?.code; if (!code) return;
+    // 订单详情可能从聚合列表/分享进入（全局 tenant 是默认渠道）：切到本单店铺渠道，
+    // 否则改址/续付等写操作会按默认渠道价重算订单（1 元单变 25 元）
+    prevTenantToken = tenant.token;
+    let channelToken = page?.options?.token ? decodeURIComponent(String(page.options.token)) : '';
+    if (!channelToken) channelToken = await resolveOrderChannelToken(String(code)).catch(() => '');
+    if (isShopChannelToken(channelToken)) {
+        orderChannelToken.value = channelToken;
+        await tenant.switchTenant(channelToken);
+    }
     try { const res: any = await getOrderByCode(code); order.value = res.orderByCode; } catch (e) { console.error(e); }
     void loadCampusBuildingName();
     void loadOrderReview();
@@ -849,6 +908,11 @@ async function pollRiderOnce() {
 function stopRiderPolling() { if (riderTimer) { clearInterval(riderTimer); riderTimer = null; } }
 onUnmounted(stopRiderPolling);
 onUnmounted(stopEtaTicker);
+onUnload(() => {
+    // 还原进入详情前的全局 tenant，避免影响后续聚合页
+    if (!prevTenantToken) void tenant.backToDefault();
+    else if (prevTenantToken !== tenant.token) void tenant.switchTenant(prevTenantToken);
+});
 async function reloadOrder() {
     const pages = getCurrentPages(); const page = pages[pages.length - 1] as any;
     const code = page?.options?.code; if (!code) return;
@@ -1427,6 +1491,7 @@ async function confirmReorder() {
 </script>
 <style lang="scss" scoped>
 .order-detail { padding-bottom: 40rpx; }
+.pay-cancelled-tip { background: #fff2f0; border: 1rpx solid #ffccc7; color: #cf1322; font-size: 26rpx; padding: 16rpx 20rpx; border-radius: 8rpx; margin-bottom: 16rpx; }
 .status-header { padding: 40rpx 30rpx; background: linear-gradient(135deg, $brand-color, #ff9966); color: #fff; &__text { font-size: 36rpx; font-weight: bold; display: block; } &__sub { font-size: 26rpx; opacity: 0.85; margin-top: 8rpx; display: block; } }
 .status--Cancelled { background: linear-gradient(135deg, #999, #bbb); }
 // 异常赔付提示（plan 3.4）：处理中黄条 / 已处理绿条

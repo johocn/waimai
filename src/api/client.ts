@@ -53,7 +53,9 @@ export function getShopApiHeaders(): Record<string, string> {
     const tenantStore = useTenantStore();
     const authStore = useAuthStore();
     const headers: Record<string, string> = {
-        'vendure-token': tenantStore.token,
+        // 渠道 token 为空时 Vendure 会静默落到 default channel，按 default 价计价（串单事故根因）。
+        // 兜底：用本地缓存的最近一次有效 token，宁可带旧 token 也不能带空。
+        'vendure-token': tenantStore.token || getCachedChannelToken(),
     };
     if (authStore.token) {
         headers['Authorization'] = 'Bearer ' + authStore.token;
@@ -64,6 +66,31 @@ export function getShopApiHeaders(): Record<string, string> {
         }
     }
     return headers;
+}
+
+const CHANNEL_TOKEN_KEY = 'vendure_channel_token';
+
+/**
+ * 是否为可用的店铺渠道 token。
+ * 站点默认渠道（VITE_CHANNEL_TOKEN，如 lindabang 的默认渠道 token）不是外卖店铺：
+ * 用它查询 activeOrder 会取到默认渠道的残留购物车并按默认渠道价（如 25 元）计价，
+ * 因此进店/结算/续付链路必须校验，缺 token 时不能回退到默认渠道。
+ */
+export function isShopChannelToken(token: string): boolean {
+    const t = String(token || '').trim();
+    if (!t) return false;
+    const siteDefault = String((import.meta.env?.VITE_CHANNEL_TOKEN as string) || '').trim();
+    return !siteDefault || t !== siteDefault;
+}
+
+/** 缓存最近一次有效渠道 token（initTenant 解析成功后写入） */
+export function setCachedChannelToken(token: string): void {
+    if (!token) return;
+    try { uni.setStorageSync(CHANNEL_TOKEN_KEY, token); } catch { /* 忽略 */ }
+}
+
+function getCachedChannelToken(): string {
+    try { return String(uni.getStorageSync(CHANNEL_TOKEN_KEY) || ''); } catch { return ''; }
 }
 
 // ─────────────────────────────────────────────────────────────

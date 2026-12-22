@@ -3,7 +3,7 @@
         { "path": "pages/home/index", "style": { "navigationBarTitleText": "%nav.global%", "navigationStyle": "custom", "enablePullDownRefresh": true } },
         { "path": "pages/orders/index", "style": { "navigationBarTitleText": "%nav.orders%" } },
         { "path": "pages/profile/index", "style": { "navigationBarTitleText": "%nav.profile%" } },
-        { "path": "pages/shop/menu", "style": { "navigationBarTitleText": "%nav.shop%" } },
+        { "path": "pages/shop/menu", "style": { "navigationBarTitleText": "%nav.shop%", "navigationStyle": "custom" } },
         { "path": "pages/login/index", "style": { "navigationBarTitleText": "%nav.login%" } },
         { "path": "pages/webview/index", "style": { "navigationBarTitleText": "%nav.pay%", "navigationStyle": "custom" } }
     ],

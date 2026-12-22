@@ -2,6 +2,7 @@ import { getChannelClient } from '../api/client';
 import { ORDER_FRAGMENT } from '../api/fragments';
 import { setActiveOrder } from '../api/mutations/checkout';
 import { handlePayment, type PaymentMethod } from '../composables/usePayment';
+import { reopenAuthorizedPay } from './reopen-pay';
 
 /** 待付款订单续付结果：blocked=当前购物车有未结算商品，已拦截 */
 export type ResumePayStatus = 'success' | 'pending' | 'fail' | 'blocked';
@@ -12,6 +13,8 @@ export interface ResumePayOrder {
     /** 订单所属渠道 token（订单列表按渠道聚合而来；缺省退回站点渠道） */
     channelToken?: string;
     totalWithTax?: number;
+    /** 用户指定的支付方式 code（如结算页改选货到付款）；缺省按微信优先自动选 */
+    method?: string;
 }
 
 export interface ResumePayResult {
@@ -26,6 +29,8 @@ export interface ResumePayResult {
 
 /** 可提交支付的订单状态（Created/AddingItems 为未进入结算的购物车，同样允许） */
 const PAYABLE_STATES = new Set(['Created', 'AddingItems', 'ArrangingPayment']);
+/** 微信收银台取消后订单停留的状态：不能 addPaymentToOrder，只能复用已 Authorized 的预支付参数重开收银台 */
+const REOPEN_STATE = 'PaymentAuthorized';
 
 interface PayMethodInfo {
     id: string;
@@ -57,6 +62,17 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
             return { status: 'blocked', cartCount: active.totalQuantity ?? active.lines.length, cartCode: active.code };
         }
 
+        // 1.5 微信收银台取消后订单停在 PaymentAuthorized：直接复用 Authorized 预支付参数重开收银台
+        //     （resumePaymentOrder 只接受 ArrangingPayment，addPaymentToOrder 在该状态下必失败）
+        const curRes: any = await client.request(`${ORDER_FRAGMENT}
+            query OrderByCode($code: String!) { orderByCode(code: $code) { ...OrderDetail } }`, { code });
+        if (String(curRes?.orderByCode?.state ?? '') === REOPEN_STATE) {
+            const reopened = await reopenAuthorizedPay({ id: order.id, code, channelToken: order.channelToken });
+            return reopened.status === 'fail'
+                ? { status: 'fail', message: reopened.message || '', code }
+                : { status: reopened.status, code: reopened.code || code };
+        }
+
         // 2. 切换活跃订单，拿到本单最新状态与支付参数
         const setRes: any = await setActiveOrder(order.id, client);
         const target = setRes?.campusResumePaymentOrder;
@@ -72,7 +88,9 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
         const eligible = methods.filter((m) => m.isEligible);
         // 微信兜底统一走公众号 JSAPI 档案（不再用 H5 支付产品）；没有微信档案才退回货到付款
         const wxMethods = eligible.filter((m) => String(m.code).startsWith('wechatpay'));
-        const method = wxMethods.find((m) => m.code === 'wechatpay-jsapi') || wxMethods.find((m) => m.code === 'wechatpay')
+        const preferred = String(order.method || '');
+        const method = (preferred ? eligible.find((m) => m.code === preferred) : undefined)
+            || wxMethods.find((m) => m.code === 'wechatpay-jsapi') || wxMethods.find((m) => m.code === 'wechatpay')
             || eligible.find((m) => m.code === 'cash-on-delivery');
         if (!method) return { status: 'fail', message: '', code };
         // 平台适配层只认 wechatpay 等基础 code（渠道专属 PM 如 wechatpay-jsapi 需归一）

@@ -53,7 +53,7 @@
       <text class="after-bar__act">{{ onlyScheduled ? $t('orders.scheduledAll') : $t('orders.scheduledOnly') }} ▸</text>
     </view>
     <scroll-view class="orders-page__scroll" scroll-y @scrolltolower="loadMore" refresher-enabled @refresherrefresh="onRefresh" :refresher-triggered="refreshing">
-      <view v-for="order in filteredOrders" :key="order.id" class="order-card" @click="goDetail(order.code)">
+      <view v-for="order in filteredOrders" :key="order.id" class="order-card" @click="goDetail(order.code, order.channelToken)">
         <view class="order-card__header">
           <view class="order-card__store-col">
             <text class="order-card__store">{{ order.channelName }}</text>
@@ -66,7 +66,7 @@
           <text v-if="afterSaleOf(order)" class="flag flag--after" :class="{ done: afterSaleOf(order).state === 'Refunded' }" @click.stop="goAfterSale(order)">
             {{ afterSaleOf(order).state === 'Refunded' ? $t('orders.afterSaleRefunded') : $t('orders.afterSaleProcessing') }}
           </text>
-          <text v-if="hasException(order)" class="flag flag--exception" @click.stop="goDetail(order.code)">{{ $t('orders.exceptionTag') }}</text>
+          <text v-if="hasException(order)" class="flag flag--exception" @click.stop="goDetail(order.code, order.channelToken)">{{ $t('orders.exceptionTag') }}</text>
         </view>
         <view v-for="line in order.lines?.slice(0, 3)" :key="line.id" class="order-card__line">
           <VImage :src="line.featuredAsset?.preview || ''" width="100rpx" height="100rpx" />
@@ -139,6 +139,7 @@ import { fetchMyAfterSales } from '../../api/queries/afterSale';
 import { urgeOrder } from '../../api/mutations/campus';
 import { getMyReviews } from '../../api/queries/review';
 import { resumePay } from '../../utils/resume-pay';
+import { isReopenablePayState } from '../../utils/pay-status';
 import { fulfillmentBadge } from '../../utils/order-badge';
 import { orderEta, clockHM } from '../../utils/order-eta';
 import { storeDisplayName } from '../../utils/store-display';
@@ -309,9 +310,10 @@ function onUrge(order: any) {
         },
     });
 }
-/** 可续付：已提交订单但未完成支付 */
+/** 可续付：已提交订单未完成支付，或微信收银台取消后停在 PaymentAuthorized（可重开收银台） */
 function canPay(order: any): boolean {
-    return String(order?.state ?? '') === 'ArrangingPayment';
+    const st = String(order?.state ?? '');
+    return st === 'ArrangingPayment' || isReopenablePayState(order);
 }
 /** 待付款续付：确认金额 → 切活跃订单并拉起支付 → 跳支付结果页；活跃购物车非空时拦截提示 */
 function onPay(order: any) {
@@ -337,7 +339,7 @@ function onPay(order: any) {
                 uni.showToast({ title: res.message || locale.t('orders.payFail'), icon: 'none' });
                 return;
             }
-            uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(res.code || order.code)}&status=${res.status}` });
+            uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(res.code || order.code)}&status=${res.status}&token=${encodeURIComponent(order.channelToken || '')}` });
         },
     });
 }
@@ -400,7 +402,7 @@ function hasException(order: any): boolean {
 function goAfterSale(order: any) {
     const req = afterSaleOf(order);
     if (req?.id) uni.navigateTo({ url: '/pkg-order/pages/after-sale-detail?id=' + req.id });
-    else goDetail(order.code);
+    else goDetail(order.code, order.channelToken);
 }
 /** 去评价：取第一条未评价商品行，跳转评价页（name/thumb 需 encodeURIComponent） */
 function goReview(order: any) {
@@ -615,7 +617,9 @@ function loadMore() { loadData(); }
 async function refreshData() { page = 0; hasMore.value = true; orders.value = []; await loadData(); void loadAfterSales(); }
 async function onRefresh() { refreshing.value = true; await refreshData(); refreshing.value = false; }
 function switchTab(val: string) { activeTab.value = val; page = 0; hasMore.value = true; orders.value = []; loadData(); }
-function goDetail(code: string) { uni.navigateTo({ url: '/pkg-order/pages/order-detail?code=' + code }); }
+function goDetail(code: string, token?: string) {
+    uni.navigateTo({ url: '/pkg-order/pages/order-detail?code=' + code + (token ? '&token=' + encodeURIComponent(token) : '') });
+}
 </script>
 <style lang="scss" scoped>
 .orders-page { display: flex; flex-direction: column; height: 100vh; &__scroll { flex: 1; box-sizing: border-box; padding: 0 20rpx; } &__footer { padding: 30rpx; text-align: center; } }

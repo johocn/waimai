@@ -32,6 +32,19 @@ export async function setActiveOrder(orderId: string, client?: any) {
         mutation ResumePay($orderId: ID!) { campusResumePaymentOrder(orderId: $orderId) { ...OrderDetail } }`, { orderId });
 }
 
+/**
+ * 切换待付款订单（PaymentAuthorized）的支付方式：
+ * 后端取消原 Authorized payment → 订单转 Modifying → 用新方式重新 addPaymentToOrder。
+ * 用于「微信支付取消后改选货到付款」，避免重开微信收银台。
+ */
+export async function switchOrderPaymentMethod(orderId: string, method: string, metadata?: Record<string, any>) {
+    const client = getGraphQLClient();
+    return client.request(`${ORDER_FRAGMENT}
+        mutation SwitchPay($orderId: ID!, $method: String!, $metadata: String) {
+            campusSwitchOrderPaymentMethod(orderId: $orderId, method: $method, metadata: $metadata) { ...OrderDetail }
+        }`, { orderId, method, metadata: metadata ? JSON.stringify(metadata) : null });
+}
+
 export async function addPaymentToOrder(method: string, metadata?: Record<string, any>) {
     const client = getGraphQLClient();
     return client.request(`${ORDER_FRAGMENT}

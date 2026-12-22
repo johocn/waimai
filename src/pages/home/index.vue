@@ -2,7 +2,12 @@
     <view class="page" :class="{ dark: theme === 'dark' }">
         <view class="head">
             <view class="loc-row">
-                <text class="loc">{{ $t('home.locText') }}</text>
+                <!-- 左上角定位：显示真实配送目标（校区 · 楼栋），点击切换；未设置时引导选择 -->
+                <view class="loc-pill" @tap="openTargetSheet">
+                    <text class="loc-ico">📍</text>
+                    <text class="loc-txt">{{ deliveryTarget ? deliveryTarget.zoneName + ' · ' + deliveryTarget.buildingName : $t('home.pickTarget') }}</text>
+                    <text class="loc-arw">▾</text>
+                </view>
                 <view class="head-right">
                     <view class="theme-btn" @tap="toggleTheme">{{ theme === 'dark' ? '☀️' : '🌙' }}</view>
                     <view class="bell-btn" @tap="goMessages">
@@ -10,12 +15,11 @@
                         <text class="bell-badge" v-if="messages.unreadCount > 0">{{ messages.unreadCount > 99 ? '99+' : messages.unreadCount }}</text>
                     </view>
                     <text class="hlink" @tap="goOrders">{{ $t('home.myOrders') }}</text>
+                    <!-- 回 lindabang.cn 官网（仅 H5；小程序不提供站外跳转） -->
+                    <!-- #ifdef H5 -->
+                    <text class="site-btn" @tap="goOfficialSite">{{ $t('home.officialSite') }}</text>
+                    <!-- #endif -->
                 </view>
-            </view>
-            <!-- 当前配送楼栋：取结算页最近保存的配送目标，点击可快捷切换 -->
-            <view class="target-row" v-if="deliveryTarget" @tap="openTargetSheet">
-                <text class="target-row__txt">📍 {{ deliveryTarget.zoneName }} · {{ deliveryTarget.buildingName }}</text>
-                <text class="target-row__sw">{{ $t('home.switchTarget') }} ▸</text>
             </view>
             <!-- 语音/拍照搜索（P2-2）：识别出的关键词填入搜索框并直接搜索 -->
             <view class="search-row">
@@ -500,13 +504,16 @@ import { onPullDownRefresh, onShow } from '@dcloudio/uni-app';
 import { fetchStoreList, fetchProductListForChannel } from '../../api/queries/waimai';
 import { assistSearch as requestSearchAssist } from '../../api/queries/search-assist';
 import { fetchActiveAds, type ShopAd } from '../../api/queries/ads';
-import { fetchZones, fetchBuildings } from '../../api/mutations/campus';
+import { fetchZones, fetchBuildings, lastStoreToken } from '../../api/mutations/campus';
+import { isShopChannelToken } from '../../api/client';
 import { getMyCoupons } from '../../api/queries/coupon';
 import { getPublishedContent, type ContentItemPublic } from '../../api/queries/operations';
 import { normalizeAppPath } from '../../utils/route-link';
 import { readSearchHistory, pushSearchHistory, clearSearchHistory, buildHotWords, matchesProduct, similarKeywords, fallbackCategories, cleanKeyword } from '../../utils/search';
 import { filterStores, applyStoreFilters, sortStores, type StoreSort, type StoreFilterOptions } from '../../utils/store-filter';
-import { getCurrentPosition, distanceMeters } from '../../utils/geo';
+import { getCurrentPosition, distanceMeters, findNearestByPosition } from '../../utils/geo';
+import { getActiveOrder } from '../../api/queries/order';
+import { useTenantStore } from '../../stores/tenant';
 import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
 import { getStoreStatus, type StoreOpenState } from '../../utils/store-status';
 import { isWatched, watchStore, unwatchStore, openedWatched, type OpenedStore } from '../../utils/open-watch';
@@ -815,8 +822,20 @@ function openGuessProduct(p: any) {
     uni.navigateTo({ url: `/pages/shop/menu?token=${token}&name=${encodeURIComponent(s?.name || p.storeName || '')}&routes=${encodeURIComponent(routes)}${cid}${pos}` });
 }
 
-// ── 当前配送楼栋（结算页保存）与快捷切换 ──
-interface DeliveryTargetLocal { zoneId: string; zoneName: string; buildingId: string; buildingName: string; at?: number }
+// ── 当前配送楼栋（结算页保存 / 定位就近自动选择）与快捷切换 ──
+interface DeliveryTargetLocal {
+    zoneId: string;
+    zoneName: string;
+    buildingId: string;
+    buildingName: string;
+    at?: number;
+    /** 用户手动选择的楼栋：首页不再按定位覆盖 */
+    manual?: boolean;
+    /** 自动定位选中的楼栋 */
+    auto?: boolean;
+    /** 所属店铺渠道 token，便于跨渠道解析校区/楼栋 */
+    channelToken?: string;
+}
 function readLocalJSON(key: string): any {
     try {
         const raw = uni.getStorageSync(key);
@@ -833,6 +852,31 @@ const targetZoneId = ref('');
 const targetBuildingId = ref('');
 let targetOptionsCache: { zones: any[]; buildings: any[] } = { zones: [], buildings: [] };
 
+/** 首页校区/楼栋所属渠道：优先本地目标记录 → 上次进入的店铺 → 当前租户 → 首个营业店铺 */
+function resolveCampusChannelToken(): string {
+    const target: any = deliveryTarget.value;
+    const candidates: any[] = [
+        target?.channelToken,
+        lastStoreToken(),
+        tenantStore.token,
+        ...stores.value.filter((s: any) => !s.paused).map((s: any) => s.channelToken),
+    ];
+    for (const c of candidates) {
+        const t = String(c || '').trim();
+        if (isShopChannelToken(t)) return t;
+    }
+    return '';
+}
+
+function persistTargetOptions(zones: any[], buildings: any[]) {
+    try {
+        uni.setStorageSync('delivery_target_options', JSON.stringify({
+            zones: zones.map((z: any) => ({ id: String(z.id), name: z.name })),
+            buildings: buildings.map((b: any) => ({ id: String(b.id), name: b.name, zoneId: String(b.zoneId ?? '') })),
+        }));
+    } catch { /* 忽略缓存失败 */ }
+}
+
 async function openTargetSheet() {
     targetOpen.value = true;
     const opts = readLocalJSON('delivery_target_options');
@@ -847,7 +891,8 @@ async function openTargetSheet() {
     }
     targetLoading.value = true;
     try {
-        targetZones.value = await fetchZones();
+        const token = resolveCampusChannelToken();
+        targetZones.value = await fetchZones(token || undefined);
         await pickTargetZone(deliveryTarget.value?.zoneId || targetZones.value[0]?.id);
     } catch {
         targetZones.value = [];
@@ -864,7 +909,8 @@ async function pickTargetZone(zoneId: string | number) {
         targetBuildings.value = local;
     } else {
         try {
-            targetBuildings.value = await fetchBuildings(String(zoneId));
+            const token = resolveCampusChannelToken();
+            targetBuildings.value = await fetchBuildings(String(zoneId), token || undefined);
         } catch {
             targetBuildings.value = [];
         }
@@ -883,11 +929,104 @@ function saveTarget() {
         return;
     }
     const target: DeliveryTargetLocal = {
-        zoneId: String(z.id), zoneName: z.name, buildingId: String(b.id), buildingName: b.name, at: Date.now(),
+        zoneId: String(z.id), zoneName: z.name, buildingId: String(b.id), buildingName: b.name,
+        at: Date.now(), manual: true, channelToken: resolveCampusChannelToken() || undefined,
     };
+    const changed = !deliveryTarget.value
+        || String(deliveryTarget.value.zoneId) !== target.zoneId
+        || String(deliveryTarget.value.buildingId) !== target.buildingId;
     uni.setStorageSync('delivery_target', JSON.stringify(target));
     deliveryTarget.value = target;
     targetOpen.value = false;
+    // 切换校区/楼栋后「同时规划」：重拉该目标的店铺（配送范围/运费由后端按楼栋算）并重排距离
+    if (changed) void replanForTarget();
+}
+
+let autoPickRunning = false;
+
+/**
+ * 首页左上角配送楼栋按当前定位就近选择（与结算页自动定位同口径）：
+ * - 复用 getCurrentPosition（微信 JS-SDK → geolocation → 腾讯 IP 粗定位兜底，精度差但可用）；
+ * - 跨分区取所有有坐标的楼栋算最近；选中后写入本地偏好并刷新店铺/距离；
+ * - 用户手动选过（manual=true）不覆盖；定位失败保持现状，不阻断首页。
+ */
+async function autoPickNearestTarget() {
+    if (autoPickRunning) return;
+    const cur: any = deliveryTarget.value;
+    if (cur?.manual) return;
+    autoPickRunning = true;
+    try {
+        const pos = await getCurrentPosition();
+        if (!pos) return;
+        const token = resolveCampusChannelToken();
+        const [zones, allBuildings] = await Promise.all([
+            fetchZones(token || undefined),
+            fetchBuildings(undefined, token || undefined),
+        ]);
+        if (!zones.length || !allBuildings.length) return;
+        const nearest = findNearestByPosition(pos, allBuildings);
+        if (!nearest) return;
+        const b: any = nearest.item;
+        const z = zones.find((x: any) => String(x.id) === String(b.zoneId));
+        if (!z) return;
+        persistTargetOptions(zones, allBuildings);
+        const next: DeliveryTargetLocal = {
+            zoneId: String(z.id),
+            zoneName: z.name ?? '',
+            buildingId: String(b.id),
+            buildingName: b.name ?? '',
+            at: Date.now(),
+            auto: true,
+            channelToken: token || undefined,
+        };
+        const changed = !cur
+            || String(cur.zoneId) !== next.zoneId
+            || String(cur.buildingId) !== next.buildingId;
+        try { uni.setStorageSync('delivery_target', JSON.stringify(next)); } catch { /* 忽略 */ }
+        deliveryTarget.value = next;
+        // 目标变化才重拉店铺（load 内再次触发 autoPick 时会被 autoPickRunning 挡住）
+        if (changed) await replanForTarget();
+    } catch {
+        /* 定位/校区数据失败保持原目标 */
+    } finally {
+        autoPickRunning = false;
+    }
+}
+
+const tenantStore = useTenantStore();
+
+/** 切换配送目标后的重新规划：店铺列表 + 距离排序刷新，再校验购物车起送价 */
+async function replanForTarget() {
+    await load();
+    await warnMinOrderAfterSwitch();
+}
+
+/** 新目标起送价可能变化：购物车低于起送价时只提示差额，不清空商品 */
+async function warnMinOrderAfterSwitch() {
+    try {
+        const token = tenantStore.token || '';
+        const shop: any = stores.value.find((s: any) => String(s.channelToken) === String(token));
+        const min = Number(shop?.minOrderAmount ?? 0);
+        if (!min) return;
+        const res: any = await getActiveOrder();
+        const order = res?.activeOrder;
+        if (!order?.lines?.length) return;
+        const sub = Number(order.subTotalWithTax || 0);
+        if (sub >= min) return;
+        uni.showToast({
+            title: locale.t('home.minOrderAfterSwitch').replace('{d}', ((min - sub) / 100).toFixed(2)),
+            icon: 'none',
+        });
+    } catch {
+        // 起送价校验失败不阻断切换
+    }
+}
+
+/** 返回 lindabang.cn 官网主页（H5 同源跳转；小程序无站外跳转） */
+function goOfficialSite() {
+    // #ifdef H5
+    window.location.href = 'https://www.lindabang.cn/';
+    // #endif
 }
 
 const tagList = computed(() => {
@@ -1150,6 +1289,7 @@ async function load() {
         const list = await fetchStoreList();
         stores.value = list.map((s: any) => ({ ...s, name: storeDisplayName(s.name), distanceM: null }));
         void attachStoreDistances();
+        void autoPickNearestTarget();
         // 远端商品收藏只存 id：用渠道商品列表回填名称/图/价（失败静默，不阻塞首页）
         void favorites.hydrateVariantMeta(stores.value);
     } finally { loading.value = false; }
@@ -1198,6 +1338,7 @@ onShow(() => {
     void loadCouponBadge();
     void messages.load();
     deliveryTarget.value = readLocalJSON('delivery_target');
+    void autoPickNearestTarget();
 });
 onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.stopPullDownRefresh(); });
 </script>
@@ -1237,6 +1378,12 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .head { padding: 24rpx 24rpx 28rpx; background: $brand; }
 .loc-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
 .loc { color: #fff; font-size: 28rpx; font-weight: 600; }
+/* 左上角定位胶囊：显示真实配送目标，点击切换校区/楼栋 */
+.loc-pill { display: flex; align-items: center; gap: 8rpx; max-width: 62%; padding: 8rpx 18rpx; border-radius: 999rpx; background: rgba(255, 255, 255, 0.22); }
+.loc-ico { font-size: 24rpx; }
+.loc-txt { color: #fff; font-size: 26rpx; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loc-arw { color: #fff; font-size: 22rpx; opacity: .9; }
+.site-btn { color: #fff; font-size: 24rpx; opacity: .92; padding: 4rpx 0 4rpx 8rpx; }
 .head-right { display: flex; align-items: center; gap: 8rpx; }
 .theme-btn { width: 56rpx; height: 56rpx; border-radius: 999rpx; background: rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; font-size: 28rpx; }
 .bell-btn { position: relative; width: 56rpx; height: 56rpx; border-radius: 999rpx; background: rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; }

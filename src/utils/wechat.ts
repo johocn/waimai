@@ -13,7 +13,12 @@ function loadWechatJS(): Promise<void> {
         const script = document.createElement('script');
         script.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
         script.onload = () => resolve();
-        script.onerror = () => reject(new Error('Failed to load WeChat JS-SDK'));
+        script.onerror = () => {
+            // 失败不缓存：网络恢复/下次导航重试
+            wxLoadPromise = null;
+            try { script.remove(); } catch { /* 忽略 */ }
+            reject(new Error('Failed to load WeChat JS-SDK'));
+        };
         document.head.appendChild(script);
     });
     return wxLoadPromise;
@@ -120,11 +125,18 @@ async function initWxConfig(): Promise<void> {
     });
 }
 
-/** Ensure wx is ready - singleton promise */
+/**
+ * Ensure wx is ready - singleton promise。
+ * 失败不永久缓存：一次签名/网络抖动后允许下次调用重试（历史问题：rejected Promise 永久缓存，
+ * 本页内后续所有 getWxLocation 直接返回 null）。
+ */
 export function ensureWxReady(): Promise<void> {
     if (!isWechatBrowser()) return Promise.resolve();
     if (wxReadyPromise) return wxReadyPromise;
-    wxReadyPromise = loadWechatJS().then(() => initWxConfig());
+    wxReadyPromise = loadWechatJS().then(() => initWxConfig()).catch(err => {
+        wxReadyPromise = null;
+        throw err;
+    });
     return wxReadyPromise;
 }
 
@@ -133,30 +145,50 @@ export function resetWxReady() {
     wxReadyPromise = null;
 }
 
-/**
- * 微信内获取当前定位（gcj02）。
- * 微信浏览器的 navigator.geolocation 常因权限策略失败，JS-SDK 的 getLocation 才是可靠通路；
- * 非微信环境、签名不可用、用户拒绝都返回 null，由调用方降级到浏览器定位/地图手动选点。
- */
-export function getWxLocation(): Promise<{ lat: number; lng: number } | null> {
-    if (!isWechatBrowser()) return Promise.resolve(null);
+export interface WxLocationResult {
+    point: { lat: number; lng: number } | null;
+    /** 用户/系统拒绝定位授权（可提示去设置） */
+    denied: boolean;
+    reason?: 'not-wechat' | 'sdk' | 'denied' | 'cancel' | 'error' | 'invalid';
+}
+
+/** 微信内定位（带失败原因，供导航链路区分授权拒绝与普通失败） */
+export function getWxLocationDetailed(): Promise<WxLocationResult> {
+    if (!isWechatBrowser()) return Promise.resolve({ point: null, denied: false, reason: 'not-wechat' });
     return ensureWxReady()
-        .then(() => new Promise<{ lat: number; lng: number } | null>(resolve => {
+        .then(() => new Promise<WxLocationResult>(resolve => {
             try {
                 wx.getLocation({
                     type: 'gcj02',
                     success: (res: any) => {
                         const lat = Number(res?.latitude);
                         const lng = Number(res?.longitude);
-                        resolve(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null);
+                        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                            resolve({ point: { lat, lng }, denied: false });
+                        } else {
+                            resolve({ point: null, denied: false, reason: 'invalid' });
+                        }
                     },
-                    fail: () => resolve(null),
-                    cancel: () => resolve(null),
+                    fail: (err: any) => {
+                        const msg = String(err?.errMsg ?? err?.message ?? '');
+                        const denied = /auth\s*deny|auth\s*denied|permission|deny/i.test(msg);
+                        resolve({ point: null, denied, reason: denied ? 'denied' : 'error' });
+                    },
+                    cancel: () => resolve({ point: null, denied: false, reason: 'cancel' }),
                 });
             } catch {
-                resolve(null);
+                resolve({ point: null, denied: false, reason: 'error' });
             }
         }))
-        .catch(() => null);
+        .catch(() => ({ point: null, denied: false, reason: 'sdk' as const }));
+}
+
+/**
+ * 微信内获取当前定位（gcj02）。
+ * 微信浏览器的 navigator.geolocation 常因权限策略失败，JS-SDK 的 getLocation 才是可靠通路；
+ * 非微信环境、签名不可用、用户拒绝都返回 null，由调用方降级到浏览器定位/地图手动选点。
+ */
+export function getWxLocation(): Promise<{ lat: number; lng: number } | null> {
+    return getWxLocationDetailed().then(res => res.point);
 }
 // #endif

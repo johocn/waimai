@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 
-const CART_TAB_INDEX = 2;
 const PENDING_KEY = 'cart_pending_lines';
 
 export const useCartStore = defineStore('cart', () => {
@@ -55,28 +54,16 @@ export const useCartStore = defineStore('cart', () => {
         return groups;
     });
 
-    function updateBadge() {
-        const qty = totalQuantity.value;
-        // H5 非 tabBar 页（menu/checkout 等）调用角标 API 会 reject → 未处理 rejection；fail 静默
-        if (qty > 0) {
-            uni.setTabBarBadge({ index: CART_TAB_INDEX, text: String(qty), fail: () => {} });
-        } else {
-            uni.removeTabBarBadge({ index: CART_TAB_INDEX, fail: () => {} });
-        }
-    }
-
     function setOrder(newOrder: any) {
         order.value = newOrder;
-        updateBadge();
     }
     function clearCart() {
         order.value = null;
-        updateBadge();
     }
 
     function formatPrice(cents: number): string {
         return (cents / 100).toFixed(2);
     }
 
-    return { order, loading, totalQuantity, totalPrice, lines, groupedLines, isEmpty, setOrder, clearCart, formatPrice, updateBadge, pendingLines, setPendingLines, clearPendingLines };
+    return { order, loading, totalQuantity, totalPrice, lines, groupedLines, isEmpty, setOrder, clearCart, formatPrice, pendingLines, setPendingLines, clearPendingLines };
 });

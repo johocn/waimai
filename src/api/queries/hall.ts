@@ -48,7 +48,7 @@ const MY_TASKS = gql`
         campusMyTasks(status: $status) {
             id code total shipping createdAt
             campusItemSummary campusItemCount
-            customFields { deliveryStatus hallStatus fulfillmentRoute campusZone buildingId deliverySlotText tip riderEarning urged routeGroupId handoverCode handoverPointName handoverPointAddress handoverSlot relayStaleLevel exceptionReportedAt storeName storeAddress storePhone deliveryDetail }
+            customFields { deliveryStatus hallStatus fulfillmentRoute campusZone buildingId deliverySlotText tip riderEarning urged routeGroupId handoverCode handoverPointName handoverPointAddress handoverSlot relayStaleLevel exceptionReportedAt storeName storeAddress storePhone deliveryDetail riderLat riderLng }
         }
     }
 `;
@@ -68,6 +68,32 @@ const CAMPUS_OWNED_POOL_ALL = gql`
 const CAMPUS_BUILDINGS = gql`
     query campusBuildings($zoneId: ID) { campusBuildings(zoneId: $zoneId) { id name zoneId } }
 `;
+
+/** 接单大厅门禁：后端单一事实源，前端只按 canOwn/canRelay 显隐区块 */
+const RIDER_HALL_STATE = gql`
+    query campusRiderHallState {
+        campusRiderHallState {
+            roles roleKnown canOwn canCampus canRelay ownFirst ownInFlight reasons
+        }
+    }
+`;
+
+export interface RiderHallState {
+    roles: string[];
+    roleKnown: boolean;
+    canOwn: boolean;
+    canCampus: boolean;
+    canRelay: boolean;
+    ownFirst: boolean;
+    ownInFlight: number;
+    reasons: string[];
+}
+
+/** 门禁状态：失败向上抛，由页面决定回落口径（不能假装「都有权限」） */
+export async function fetchRiderHallState(): Promise<RiderHallState> {
+    const res: any = await riderClient().request(RIDER_HALL_STATE);
+    return res.campusRiderHallState;
+}
 
 // 接力预约（P0）：第一段 ETA 进入 15 分钟窗口的 R1/R2 单 + 本人已预约单
 const CAMPUS_RELAY_BOARD = gql`

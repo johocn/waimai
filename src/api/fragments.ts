@@ -71,13 +71,13 @@ export const ORDER_FRAGMENT = `
 
 export const CART_FRAGMENT = `
     fragment CartInfo on Order {
-        id code active totalQuantity
+        id code state active totalQuantity
         subTotalWithTax totalWithTax currencyCode
         lines {
             id quantity linePriceWithTax unitPriceWithTax
             featuredAsset { preview }
             customFields { waimaiAddons }
-            productVariant { id name enabled stockLevel options { name } product { id customFields { waimaiPackingFee waimaiAddonGroups waimaiCombo } } }
+            productVariant { id name enabled stockLevel featuredAsset { preview } options { name } product { id featuredAsset { preview } customFields { waimaiPackingFee waimaiAddonGroups waimaiCombo } } }
         }
         couponCodes
         discounts { description amountWithTax }

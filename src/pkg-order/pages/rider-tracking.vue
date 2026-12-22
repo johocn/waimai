@@ -66,7 +66,7 @@
                     :class="{ 'rt__tl-item--done': s.done, 'rt__tl-item--active': s.active }"
                 >
                     <view class="rt__tl-dot"><text v-if="s.done || s.active">✓</text></view>
-                    <text class="rt__tl-label">{{ s.labelKey ? t(s.labelKey) : s.label }}</text>
+                    <text class="rt__tl-label">{{ s.label || (s.labelKey ? t(s.labelKey) : '') }}</text>
                 </view>
             </view>
 

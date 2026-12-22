@@ -321,18 +321,33 @@ import { uploadCustomerAsset } from '../../api/mutations/upload';
 import { useAuthStore } from '../../stores/auth';
 import { useLocaleStore } from '../../stores/locale';
 import { classifyLoadError } from '../../utils/load-error';
+import { forwardGeocode } from '../../utils/geo';
 import { groupPickupOrders, needsPickupPhoto as needsPickupPhotoOfCf } from '../../utils/relay';
-import { isRouteUsable, pickCurrentRouteStop, pickGroupNavOrder, pickGroupNavTarget, trackMapView } from '../rider-nav';
+// 导航/定位统一走独立模块：页面不直接调 uni.getLocation / 不开地图链接
 import {
+    createLocationReporter,
     detectNavEnv,
     executeCallAction,
     executeNavPlan,
+    getNavKey,
+    isRouteUsable,
+    isValidLatLng,
+    locateRider,
     normalizePhone,
+    pickCurrentRouteStop,
+    pickGroupNavOrder,
+    pickGroupNavTarget,
     planCall,
     planFullNav,
     planNav,
+    primeLocation,
+    isH5Runtime,
+    promptLocationSetting,
+    resolveNavAnchor,
     toPoint,
-} from '../nav-phone';
+    trackMapView,
+    type NavPoint,
+} from '../../modules/nav';
 import EmptyState from '../../components/EmptyState.vue';
 
 const auth = useAuthStore();
@@ -345,7 +360,6 @@ const checked = ref(new Set<string>());   // 组内勾选待送达子单（order
 const expanded = ref<string | null>();    // 展开单子单操作行的 order id
 const busy = ref(false);
 let timer: any = null;
-let locTimer: any = null;
 
 const status = (o: any) => o.customFields?.deliveryStatus ?? '';
 
@@ -681,29 +695,92 @@ onShow(async () => {
     await refresh();
     timer = setInterval(refresh, 8000);   // spec §6.2 任务页 8s 轮询
     // plan 2.2 位置上报：配送中每 5s 上报经纬度（gcj02），多任务逐单上报同一位置，失败静默
-    reportLocation();
-    locTimer = setInterval(reportLocation, 5000);
+    locationReporter.start();
+    // 进页面就后台预热定位（微信 JS-SDK 初始化 4~8s），点导航时命中缓存、不再空起点
+    primeLocation();
 });
 // 与 rider-home 同款：onUnload（redirectTo/navigateBack 离开）与 onHide 都要清定时器，
 // onShow 先 stopTimers 防叠加，否则 8s 轮询与 5s 定位上报会在页面销毁后持续泄漏。
-function stopTimers() { clearInterval(timer); clearInterval(locTimer); timer = null; locTimer = null; }
+function stopTimers() {
+    clearInterval(timer);
+    timer = null;
+    locationReporter.stop();
+}
 onHide(stopTimers);
 onUnload(stopTimers);
 
-/** plan 2.2：配送中向平台上报当前位置，用户端订单跟踪可看骑手 Marker */
-function reportLocation() {
-    const actives = activeOrders.value.filter(o => ['assigned', 'in_progress'].includes(status(o)));
-    if (!actives.length) return;
-    uni.getLocation({
-        type: 'gcj02',
-        isHighAccuracy: true,
-        success: (res: any) => {
-            for (const o of actives) {
-                void riderReportLocation(o.id, res.latitude, res.longitude).catch(() => {});
-            }
+/**
+ * plan 2.2 位置上报：交给导航模块的 reporter（唯一调用 uni.getLocation 的地方），
+ * 上报位置同时写入导航起点缓存，避免导航与上报各取一次点、精度不一致。
+ */
+const locationReporter = createLocationReporter({
+    activeTargets: () => activeOrders.value.filter(o => ['assigned', 'in_progress'].includes(status(o))),
+    report: (orderId, lat, lng) => riderReportLocation(String(orderId), lat, lng),
+});
+
+/**
+ * 导航起点（五级兜底）：缓存 → 微信 JS-SDK → 浏览器纠偏 → uni/wx.getLocation →
+ * 后端最后上报位置 → 取货点/交接点。全部失败返回 null，导航照常打开、由地图 App 自行定位。
+ *
+ * 2026-12-22 修：微信里 JS-SDK 初始化要 4~8s，导航入口不能只等 2s；锚点级（取货点/交接点）
+ * 必须无条件兜底（否则 GPS 一失败起点就空）；命中锚点时明确提示骑手核对。
+ */
+async function navOrigin(nav?: any, lazyAnchor?: () => Promise<NavPoint | null>): Promise<NavPoint | null> {
+    const reported = activeOrders.value
+        .filter(o => ['assigned', 'in_progress'].includes(status(o)))
+        .map(o => o.customFields)
+        .find(cf => isValidLatLng(cf?.riderLat, cf?.riderLng));
+    // 兜底锚点按路线段位取：接力第二段交接点优先，第一段/直达店铺优先（详见 resolveNavAnchor）
+    const anchor = resolveNavAnchor(nav, navLabels());
+    const h5 = isH5Runtime();
+    const { point, attempts } = await locateRider({
+        // H5 复用结算页定位方案（微信 JS-SDK + 浏览器/腾讯 IP 兜底），需要比原生端更长的等待预算
+        timeoutMs: h5 ? 12000 : 4000,
+        budgetMs: h5 ? 13000 : 8000,
+        providers: {
+            backend: reported
+                ? () => ({ lat: Number(reported.riderLat), lng: Number(reported.riderLng) })
+                : undefined,
+            fallback: anchor ? () => ({ lat: anchor.lat, lng: anchor.lng }) : undefined,
         },
-        fail: () => { /* 未授权/定位失败静默跳过，下轮再试 */ },
     });
+    if (!point) {
+        // 多单路线等没有同步 nav 的场景：设备定位全部失败后再按需取异步锚点（不提前发请求）
+        const lazy = lazyAnchor ? await lazyAnchor().catch(() => null) : null;
+        if (lazy) {
+            uni.showToast({ title: locale.t('riderDelivering.navOriginApprox'), icon: 'none' });
+            return { lat: lazy.lat, lng: lazy.lng, name: locale.t('riderDelivering.navOrigin') };
+        }
+        if (attempts.some(a => a.reason === 'denied')) {
+            promptLocationSetting({
+                title: locale.t('riderDelivering.navLocateDeniedTitle'),
+                content: locale.t('riderDelivering.navLocateDeniedContent'),
+                confirm: locale.t('riderDelivering.navLocateDeniedConfirm'),
+                cancel: locale.t('riderDelivering.contactKnown'),
+            });
+        }
+        return null;
+    }
+    if (point.approximate) {
+        uni.showToast({ title: locale.t('riderDelivering.navOriginApprox'), icon: 'none' });
+    }
+    return { lat: point.lat, lng: point.lng, name: locale.t('riderDelivering.navOrigin') };
+}
+
+/**
+ * 二段送达点缺坐标兜底：楼栋未配经纬度、顾客下单也没标点时，全程导航拿不到客户坐标，
+ * 只能用收货地址文本反查一次（腾讯 geocoder）；查不到就保持原样，由调用方降级为复制地址。
+ */
+async function withGeocodedTarget(nav: any) {
+    if (!nav) return nav;
+    const lat = Number(nav.buildingLat);
+    const lng = Number(nav.buildingLng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) return nav;
+    const text = String(nav.buildingDetail || nav.buildingName || '').trim();
+    if (!text) return nav;
+    const point = await forwardGeocode(text).catch(() => null);
+    if (!point) return nav;
+    return { ...nav, buildingLat: point.lat, buildingLng: point.lng };
 }
 
 function fmt(fen: number) { return (fen / 100).toFixed(2); }
@@ -1045,12 +1122,6 @@ function navLabel(o: any) {
     return locale.t(status(o) === 'in_progress' ? 'riderDelivering.navDropoff' : 'riderDelivering.navPickup');
 }
 
-/** 地图 Key：小程序无 window，必须 typeof 守卫；未配 Key 时适配层自动降级高德/复制 */
-function navKey(): string {
-    const g: any = globalThis as any;
-    return String(g.window?.__uniConfig?.qqMapKey ?? '');
-}
-
 /** 导航标签（i18n 兜底文案，供全程导航/复制地址使用） */
 function navLabels() {
     return {
@@ -1074,7 +1145,7 @@ function notifyNavResult(ok: boolean) {
 /** 配送导航：按段位只给当前阶段目的地（第一段：店铺→交接点；第二段：交接点→收货楼栋；直达：店铺→楼栋） */
 async function openNav(o: any) {
     try {
-        const nav = await fetchRiderNav(o.id);
+        const nav = await withGeocodedTarget(await fetchRiderNav(o.id));
         const route = String(nav?.fulfillmentRoute ?? o?.customFields?.fulfillmentRoute ?? '');
         const relay = route === 'R1' || route === 'R2';
         // 段位以后端显式 leg 为准（旧后端无 leg 时退回 isSecondLeg）
@@ -1116,8 +1187,10 @@ async function openNav(o: any) {
             uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
             return;
         }
-        // 跨端适配：小程序走内置地图，H5 走腾讯/高德 URI，桌面复制地址；首选失败自动降级
-        notifyNavResult(await executeNavPlan(planNav(detectNavEnv(), target, { key: navKey() })));
+        // 跨端适配：小程序走内置地图，H5 走腾讯/高德 URI，桌面复制地址；首选失败自动降级。
+        // 单点导航也必须带骑手起点：H5 不带起点时会依赖设备定位，微信里恰好是「定位失败」的重灾区。
+        const origin = await navOrigin(nav);
+        notifyNavResult(await executeNavPlan(planNav(detectNavEnv(), target, { key: getNavKey(), origin })));
     } catch (e: any) {
         uni.showToast({ title: e?.response?.errors?.[0]?.message || locale.t('riderDelivering.navFail'), icon: 'none' });
     }
@@ -1157,8 +1230,9 @@ async function navGroupRoute(g: any) {
 /** 一键全程导航：跨端适配（H5 支持途经点；小程序/App 先导当前终点并保留逐段导航），失败提示 */
 async function openFullNav(o: any) {
     try {
-        const nav = await fetchRiderNav(o.id);
-        const plan = planFullNav(detectNavEnv(), nav, navLabels(), navKey());
+        const nav = await withGeocodedTarget(await fetchRiderNav(o.id));
+        const origin = await navOrigin(nav);
+        const plan = planFullNav(detectNavEnv(), nav, navLabels(), { key: getNavKey(), origin });
         if (!plan) {
             // 送达点未标点（校外直送/楼栋无坐标）：不能报「未配置地图 Key」，改为复制收货地址供地图 App 搜索
             const addr = String(nav?.buildingDetail || nav?.buildingName || '').trim();
@@ -1264,7 +1338,23 @@ async function navRouteStop(stop: any) {
     const i = Number(stop.seq) - 1;
     if (i >= 0) routeIdx.value = i;
     const point = toPoint({ lat: stop.lat, lng: stop.lng, name: String(stop.name ?? ''), address: String(stop.address ?? '') });
-    notifyNavResult(await executeNavPlan(planNav(detectNavEnv(), point, { key: navKey() })));
+    // 设备定位失败时的近似起点：优先上一站；第一站取该站订单的取货/交接锚点（仅失败后按需请求）
+    const origin = await navOrigin(undefined, async () => {
+        const prev = i > 0 ? routePlan.value?.stops?.[i - 1] : null;
+        if (prev) {
+            return toPoint({ lat: prev.lat, lng: prev.lng, name: String(prev.name ?? ''), address: String(prev.address ?? '') });
+        }
+        const oid = stop?.ops?.[0]?.orderId;
+        const order = tasks.value.find((t: any) => String(t.id) === String(oid));
+        if (!order) return null;
+        try {
+            const nav = await fetchRiderNav(order.id);
+            return resolveNavAnchor(nav, navLabels());
+        } catch {
+            return null;
+        }
+    });
+    notifyNavResult(await executeNavPlan(planNav(detectNavEnv(), point, { key: getNavKey(), origin })));
 }
 
 /** 本单拨打次数（本地记录）：连续拨打未接通时引导上报「联系不上顾客」 */
@@ -1306,8 +1396,11 @@ async function contactCustomer(o: any) {
                 confirmText: plan?.phone ? locale.t('riderDelivering.contactCopy') : locale.t('riderDelivering.contactKnown'),
                 success: async (res: any) => {
                     if (res.confirm && plan?.phone) {
-                        await executeCallAction({ kind: 'copy', text: plan.phone }, plan.phone);
-                        uni.showToast({ title: locale.t('riderDelivering.contactCopied'), icon: 'none' });
+                        const ok = await executeCallAction({ kind: 'copy', text: plan.phone }, plan.phone);
+                        uni.showToast({
+                            title: ok ? locale.t('riderDelivering.contactCopied') : locale.t('riderDelivering.contactFail'),
+                            icon: 'none',
+                        });
                     }
                 },
             });

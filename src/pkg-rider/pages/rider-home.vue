@@ -46,16 +46,24 @@
             </view>
             <view v-if="guideOpen" class="guide-body">
                 <view class="guide-item">
+                    <text class="guide-h">{{ $t('riderHome.guide_orderTitle') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_orderDesc') }}</text>
+                </view>
+                <view class="guide-item">
                     <text class="guide-h">{{ $t('riderHome.guide_ownedTitle') }}</text>
                     <text class="guide-p">{{ $t('riderHome.guide_ownedDesc') }}</text>
                 </view>
                 <view class="guide-item">
-                    <text class="guide-h">{{ $t('riderHome.guide_grabTitle') }}</text>
-                    <text class="guide-p">{{ $t('riderHome.guide_grabDesc') }}</text>
-                </view>
-                <view class="guide-item">
                     <text class="guide-h">{{ $t('riderHome.guide_relayTitle') }}</text>
                     <text class="guide-p">{{ $t('riderHome.guide_relayDesc') }}</text>
+                </view>
+                <view class="guide-item">
+                    <text class="guide-h">{{ $t('riderHome.guide_reserveTitle') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_reserveDesc') }}</text>
+                </view>
+                <view class="guide-item">
+                    <text class="guide-h">{{ $t('riderHome.guide_grabTitle') }}</text>
+                    <text class="guide-p">{{ $t('riderHome.guide_grabDesc') }}</text>
                 </view>
                 <view class="guide-item">
                     <text class="guide-h">{{ $t('riderHome.guide_notesTitle') }}</text>
@@ -110,46 +118,9 @@
             <text class="jh-go">{{ $t('riderHome.jhGo') }}</text>
         </navigator>
         <view class="hint" v-if="!on">{{ $t('riderHome.offlineHint') }}</view>
-        <!-- 接力预约（P0）：第一段货未到先锁定，货到交接点自动转为你的任务，避免货等人 -->
-        <view v-if="on && relayTasks.length" class="relay-block">
-            <view class="owned-head">
-                <text class="owned-title">{{ $t('riderHome.relayTitle') }}</text>
-                <text class="owned-desc">{{ $t('riderHome.relayDesc') }}</text>
-            </view>
-            <view v-for="t in relayTasks" :key="'relay-' + t.id" class="task relay-task">
-                <view class="task-head">
-                    <text class="order-code">#{{ t.code }}</text>
-                    <text class="fee">¥{{ fmt(runnerFee(t)) }}</text>
-                </view>
-                <text class="task-addr">{{ t.channelName || '' }} · {{ t.campusZone || '' }} {{ buildingMap[String(t.buildingId ?? '')] ?? '' }}</text>
-                <text class="task-handover" v-if="t.handoverPointName">
-                    {{ $t('riderHome.handoverPoint') }}：{{ t.handoverPointName }}
-                </text>
-                <text class="task-handover relay-addr" v-if="t.handoverPointAddress">📍 {{ t.handoverPointAddress }}</text>
-                <text class="task-handover" v-if="t.handoverSlot">
-                    {{ $t('riderHome.slotNo').replace('{s}', t.handoverSlot) }}
-                </text>
-                <text v-if="t.reservedByMe && t.arrived" class="relay-eta relay-arrived">{{ $t('riderHome.relayArrived') }}</text>
-                <text v-if="t.reservedByMe && t.arrived" class="relay-tip">{{ $t('riderHome.relayPickupTip') }}</text>
-                <text v-else class="relay-eta">
-                    {{ $t('riderHome.relayEta').replace('{t}', etaText(t)) }}<text v-if="t.reservedByMe"> · {{ expireText(t) }}</text>
-                </text>
-                <view v-if="!t.reservedByMe" class="relay-actions">
-                    <button v-if="t.reservedByOther" class="grab" disabled>{{ $t('riderHome.relayReservedByOther') }}</button>
-                    <button v-else class="grab" :disabled="relayBusy === String(t.id)" @tap.stop="reserve(t)">
-                        {{ relayBusy === String(t.id) ? $t('riderHome.locking') : $t('riderHome.relayReserve') }}
-                    </button>
-                </view>
-                <view v-else class="relay-actions">
-                    <button class="grab" @tap.stop="openHandover(t)">
-                        {{ t.arrived ? $t('riderHome.relayPickup') : $t('riderHome.relayNavigate') }}
-                    </button>
-                    <text v-if="!t.arrived" class="relay-release" @tap.stop="release(t)">{{ $t('riderHome.relayRelease') }}</text>
-                </view>
-            </view>
-        </view>
-        <!-- 自营任务池：接单后本人取货送达（R1/R2 到校园交接点，R3 直送学生） -->
-        <view v-if="on && ownedTasks.length" class="owned-block">
+        <!-- 自营任务池（邻达帮骑手）：接单后本人取货送达（R1/R2 到校园交接点，R3 直送学生）。
+             双角色时先接自营单，所以这块排在最前面 -->
+        <view v-if="on && canOwned && ownedTasks.length" class="owned-block">
             <view class="owned-head">
                 <text class="owned-title">{{ $t('riderHome.ownedTitle') }}</text>
                 <text class="owned-desc">{{ $t('riderHome.ownedDesc') }}</text>
@@ -183,14 +154,66 @@
                 </button>
             </view>
         </view>
+        <!-- 自营池暂时没有单：明确说一句，避免骑手误以为「接不了自营单」 -->
+        <view v-if="on && canOwned && !ownedTasks.length && !ownedInFlight && !ownedError" class="owned-empty">
+            <text class="oe-t">{{ $t('riderHome.ownedEmpty') }}</text>
+        </view>
+        <!-- 自营池加载失败：明确提示并可重试，不能伪装成「暂无自营单」 -->
+        <view class="load-err" v-if="on && ownedError && !loadError">
+            <text class="le-txt">{{ ownedError }}</text>
+            <text class="le-retry" @tap="refresh">{{ $t('riderHome.retry') }}</text>
+        </view>
+        <!-- 双角色且自营单还在手上：接力单暂不开放，先说明为什么看不到 -->
+        <view v-if="showOwnFirstTip" class="own-first">
+            <text class="of-t">{{ $t('riderHome.ownFirstTitle') }}</text>
+            <text class="of-p">{{ $t('riderHome.ownFirstTip') }}</text>
+        </view>
+        <!-- 接力预约（P0）：第一段货未到先锁定，货到交接点自动转为你的任务，避免货等人 -->
+        <view v-if="on && canRelay && relayList.length" class="relay-block">
+            <view class="owned-head">
+                <text class="owned-title">{{ $t('riderHome.relayTitle') }}</text>
+                <text class="owned-desc">{{ $t('riderHome.relayDesc') }}</text>
+            </view>
+            <view v-for="t in relayList" :key="'relay-' + t.id" class="task relay-task">
+                <view class="task-head">
+                    <text class="order-code">#{{ t.code }}</text>
+                    <text class="fee">¥{{ fmt(runnerFee(t)) }}</text>
+                </view>
+                <text class="task-addr">{{ t.channelName || '' }} · {{ t.campusZone || '' }} {{ buildingMap[String(t.buildingId ?? '')] ?? '' }}</text>
+                <text class="task-handover" v-if="t.handoverPointName">
+                    {{ $t('riderHome.handoverPoint') }}：{{ t.handoverPointName }}
+                </text>
+                <text class="task-handover relay-addr" v-if="t.handoverPointAddress">📍 {{ t.handoverPointAddress }}</text>
+                <text class="task-handover" v-if="t.handoverSlot">
+                    {{ $t('riderHome.slotNo').replace('{s}', t.handoverSlot) }}
+                </text>
+                <text v-if="t.reservedByMe && t.arrived" class="relay-eta relay-arrived">{{ $t('riderHome.relayArrived') }}</text>
+                <text v-if="t.reservedByMe && t.arrived" class="relay-tip">{{ $t('riderHome.relayPickupTip') }}</text>
+                <text v-else class="relay-eta">
+                    {{ $t('riderHome.relayEta').replace('{t}', etaText(t)) }}<text v-if="t.reservedByMe"> · {{ expireText(t) }}</text>
+                </text>
+                <view v-if="!t.reservedByMe" class="relay-actions">
+                    <button v-if="t.reservedByOther" class="grab" disabled>{{ $t('riderHome.relayReservedByOther') }}</button>
+                    <button v-else class="grab" :disabled="relayBusy === String(t.id)" @tap.stop="reserve(t)">
+                        {{ relayBusy === String(t.id) ? $t('riderHome.locking') : $t('riderHome.relayReserve') }}
+                    </button>
+                </view>
+                <view v-else class="relay-actions">
+                    <button class="grab" @tap.stop="openHandover(t)">
+                        {{ t.arrived ? $t('riderHome.relayPickup') : $t('riderHome.relayNavigate') }}
+                    </button>
+                    <text v-if="!t.arrived" class="relay-release" @tap.stop="release(t)">{{ $t('riderHome.relayRelease') }}</text>
+                </view>
+            </view>
+        </view>
         <!-- 加载失败要和“成功但为空”区分：失败时保留旧列表并明确提示，不伪装成暂无订单 -->
         <view class="load-err" v-if="on && loadError">
             <text class="le-txt">{{ loadError }}</text>
             <text class="le-retry" @tap="refresh">{{ $t('riderHome.retry') }}</text>
         </view>
-        <EmptyState v-if="on && !loadError && !loading && !tasks.length && !ownedTasks.length && !relayTasks.length" :text="$t('riderHome.empty')" />
-        <view v-else-if="on && tasks.length" class="tasks">
-            <view v-for="t in tasks" :key="t.id" class="task" :class="{ taken: takenIds.has(t.id), sel: picked.has(t.id) }" @tap="togglePick(t)">
+        <EmptyState v-if="on && !loadError && !ownedError && !loading && !hallList.length && !ownedTasks.length && !relayList.length" :text="$t('riderHome.empty')" />
+        <view v-else-if="on && hallList.length" class="tasks">
+            <view v-for="t in hallList" :key="t.id" class="task" :class="{ taken: takenIds.has(t.id), sel: picked.has(t.id) }" @tap="togglePick(t)">
                 <view class="task-head">
                     <view class="pick" :class="{ on: picked.has(t.id) }"><text v-if="picked.has(t.id)">✓</text></view>
                     <text class="order-code">#{{ t.code }}<text v-if="isUrgent(t)" class="urgent">{{ $t('riderHome.urgent') }}</text><text v-if="routeCount(t) > 1" class="route-tag">{{ $t('riderHome.routeTag').replace('{n}', String(routeCount(t))) }}</text></text>
@@ -225,7 +248,7 @@
 import { fmtUser } from '../../utils/datetime';
 import { computed, ref } from 'vue';
 import { onShow, onHide, onUnload } from '@dcloudio/uni-app';
-import { fetchHall, fetchMyTasks, fetchOwnedPool, grabOrder, grabOrders, fetchBuildingMap, fetchRelayBoard, reserveRelay, releaseRelay } from '../../api/queries/hall';
+import { fetchHall, fetchMyTasks, fetchOwnedPool, grabOrder, grabOrders, fetchBuildingMap, fetchRelayBoard, reserveRelay, releaseRelay, fetchRiderHallState, type RiderHallState } from '../../api/queries/hall';
 import { acceptOwnedTask } from '../../api/queries/task-actions';
 import { myRiderProfile, riderOnline, riderHeartbeat } from '../../api/queries/rider';
 import { fetchMyRiderRating, fetchMyRiderReviews } from '../../api/queries/support';
@@ -233,7 +256,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useLocaleStore } from '../../stores/locale';
 import { classifyLoadError } from '../../utils/load-error';
 import { collectWaveOrderIds, groupOwnedWaves } from '../../utils/relay';
-import { detectNavEnv, executeNavPlan, planNav, toPoint } from '../nav-phone';
+import { detectNavEnv, executeNavPlan, getNavKey, isH5Runtime, locateRider, planNav, primeLocation, toPoint, type NavPoint } from '../../modules/nav';
 import EmptyState from '../../components/EmptyState.vue';
 
 const auth = useAuthStore();
@@ -276,8 +299,8 @@ const certItems = computed<any[]>(() =>
     (profile.value?.compliance?.items || []).filter((i: any) => i.key === 'healthCert' || i.key === 'insurance'),
 );
 
-/** 接单方式说明默认展开，让新骑手第一眼看到规则 */
-const guideOpen = ref(true);
+/** 接单方式说明默认收起：大厅首屏优先展示可接的单，规则点开再看 */
+const guideOpen = ref(false);
 
 /** 信用分低于 60：只禁「接新单/上线」，在途配送、导航、联系顾客照常（页头明确告知） */
 const creditBlocked = computed(() => Number(profile.value?.riderCredit ?? 100) < 60);
@@ -311,9 +334,43 @@ const activeSummary = computed(() => {
 const ownedWaves = computed(() => groupOwnedWaves(ownedTasks.value));
 const ownedWaveIds = computed(() => collectWaveOrderIds(ownedWaves.value));
 const ownedSingles = computed(() => ownedTasks.value.filter((t: any) => !ownedWaveIds.value.has(String(t.id))));
+
+/** 角色未知（老账号未配 riderRoles）时不拦，保持原有全部可见 */
+const roleKnown = computed(() => roles.value.length > 0);
+/** 后端门禁（campusRiderHallState）：有则完全按它显隐，避免前后端各算一遍再次跑偏 */
+const hallState = ref<RiderHallState | null>(null);
+/** 邻达帮骑手：可接自营单（第一段） */
+const canOwned = computed(() => (hallState.value
+    ? hallState.value.canOwn
+    : (!roleKnown.value || roles.value.includes('owned'))));
+/** 拾光传信者：可接接力单 / 一键接单（第二段） */
+const canCampus = computed(() => (hallState.value
+    ? hallState.value.canCampus
+    : (!roleKnown.value || roles.value.includes('campus'))));
+
+/** 自营单已接未送达交接点（hallStatus=owned_dispatched）：先把它送到交接点，接力单才开放 */
+const ownedInFlight = computed(() => (hallState.value
+    ? hallState.value.ownInFlight > 0
+    : myTasks.value.some((t: any) => String(t.customFields?.hallStatus ?? '') === 'owned_dispatched')));
+/** 接力单是否开放：后端门禁优先（canRelay 已含「有 campus 角色且无在途自营单」） */
+const canRelay = computed(() => (hallState.value
+    ? hallState.value.canRelay
+    : canCampus.value && !ownedInFlight.value));
+/** 已被本人预约的接力单不受门禁影响：否则在途时连自己的预约都看不到、也释放不了 */
+const relayList = computed(() => (canRelay.value
+    ? relayTasks.value
+    : relayTasks.value.filter((t: any) => t.reservedByMe)));
+/** 第二段大厅单：没有 campus 角色就不展示 */
+const hallList = computed(() => (canCampus.value ? tasks.value : []));
+/** 双角色骑手手上有自营单在途 → 提示「先送到交接点」 */
+const showOwnFirstTip = computed(() => on.value
+    && (hallState.value ? hallState.value.ownFirst : (canOwned.value && canCampus.value && ownedInFlight.value))
+    && relayTasks.value.some((t: any) => !t.reservedByMe));
 const relayBusy = ref('');
 const loading = ref(true);
 const loadError = ref('');
+/** 自营任务池单独的错误：失败时必须提示，不能伪装成「暂无自营单」 */
+const ownedError = ref('');
 const grabbing = ref(false);
 const batching = ref(false);
 const ownedGrabbing = ref(false);
@@ -338,6 +395,8 @@ onShow(async () => {
     await refresh();
     pollTimer = setInterval(refresh, 10000);      // spec §6.1 大厅轮询 10s
     beatTimer = setInterval(() => { if (on.value) riderHeartbeat().catch(() => {}); }, 30000);  // 在线才心跳 30s
+    // 大厅也要导航到交接点：进页面即预热定位（微信 JS-SDK 初始化慢，不能等点导航才开始）
+    primeLocation();
 });
 // 定时器清理必须同时挂 onHide 与 onUnload：抢单成功走 redirectTo（触发 onUnload 而非
 // onHide），只挂 onHide 会泄漏轮询循环（每循环 = 1 店铺列表 + 27 渠道请求/10s）；
@@ -401,21 +460,31 @@ function routeCount(t: any) {
     return tasks.value.filter((x: any) => x.customFields?.routeGroupId === gid).length;
 }
 
+/** 单个请求失败不影响其它区块：把结果包成 {ok,value,error}，由调用方决定要不要提示 */
+function settle<T>(p: Promise<T>): Promise<{ ok: boolean; value?: T }> {
+    return p.then(value => ({ ok: true, value })).catch(() => ({ ok: false }));
+}
+
 async function refresh() {
     if (!tasks.value.length) loading.value = true;
     try {
-        const [list, owned, relay, mine] = await Promise.all([
+        const [list, ownedRes, relayRes, mineRes, gateRes] = await Promise.all([
             fetchHall(),
-            fetchOwnedPool().catch(() => [] as any[]),
+            // 自营池失败不能静默成空数组：那会让骑手以为「没有自营单」，实际是加载失败
+            settle(fetchOwnedPool()),
             // 预约看板失败不影响大厅主流程（老版本后端无该查询时静默为空）
-            fetchRelayBoard().catch(() => [] as any[]),
+            settle(fetchRelayBoard()),
             // 进行中任务失败同样不阻塞大厅
-            fetchMyTasks().catch(() => [] as any[]),
+            settle(fetchMyTasks()),
+            // 门禁状态：失败回落到本地角色判断（保证老后端/网络抖动时入口不消失）
+            settle(fetchRiderHallState()),
         ]);
         tasks.value = list;
-        ownedTasks.value = owned;
-        relayTasks.value = relay;
-        myTasks.value = mine;
+        ownedTasks.value = ownedRes.ok ? (ownedRes.value as any[]) : [];
+        ownedError.value = ownedRes.ok ? '' : locale.t('riderHome.ownedLoadFail');
+        relayTasks.value = relayRes.ok ? (relayRes.value as any[]) : [];
+        myTasks.value = mineRes.ok ? (mineRes.value as any[]) : [];
+        hallState.value = gateRes.ok ? (gateRes.value as RiderHallState) : null;
         loadError.value = '';
         // 勾选态跟着大厅刷新收敛：已被别人接走的单自动去掉，避免批量提交时整批失败
         if (picked.value.size) {
@@ -542,14 +611,15 @@ async function openHandover(t: any) {
         uni.showToast({ title: locale.t('riderDelivering.navHandoverMissing'), icon: 'none' });
         return;
     }
-    const ok = await executeNavPlan(planNav(detectNavEnv(), point, { key: navKey() }));
+    const ok = await executeNavPlan(planNav(detectNavEnv(), point, { key: getNavKey(), origin: await hallOrigin() }));
     if (!ok) uni.showToast({ title: locale.t('riderDelivering.navNoAddr'), icon: 'none' });
 }
 
-/** 地图 Key：小程序无 window，必须 typeof 守卫；未配 Key 时适配层降级高德/复制 */
-function navKey(): string {
-    const g: any = globalThis as any;
-    return String(g.window?.__uniConfig?.qqMapKey ?? '');
+/** 接单大厅导航起点：走导航模块五级兜底（大厅无订单坐标，只依赖本机定位/缓存），取不到由地图自行定位 */
+async function hallOrigin(): Promise<NavPoint | null> {
+    const h5 = isH5Runtime();
+    const { point } = await locateRider({ timeoutMs: h5 ? 12000 : 4000, budgetMs: h5 ? 13000 : 8000 });
+    return point ? { lat: point.lat, lng: point.lng, name: locale.t('riderDelivering.navOrigin') } : null;
 }
 
 /* ===== P3-3 批量接单：勾选多单一次提交（同渠道 ≤10，逐单结果独立） ===== */
@@ -746,6 +816,14 @@ async function grab(t: any) {
 .owned-title { font-size: 30rpx; font-weight: 700; color: $text; }
 .owned-desc { font-size: 22rpx; color: $text-muted; line-height: 1.6; }
 .owned-task { margin-bottom: 16rpx; border-color: rgba(124, 58, 237, .35); }
+/* 双角色门禁提示：自营单未送达交接点前，接力单暂不开放 */
+.own-first { display: flex; flex-direction: column; gap: 6rpx; padding: 20rpx 24rpx; border-radius: $radius-card;
+    margin-bottom: 24rpx; background: #eef4ff; border: 1rpx solid #c7d9ff;
+    .of-t { font-size: 26rpx; font-weight: 600; color: #1d4ed8; }
+    .of-p { font-size: 22rpx; color: #1e40af; line-height: 1.6; } }
+/* 自营池为空：一行灰字说明，不用空白占位 */
+.owned-empty { padding: 20rpx 24rpx; border-radius: $radius-card; background: $surface; margin-bottom: 24rpx;
+    .oe-t { font-size: 24rpx; color: $text-muted; } }
 .hint { text-align: center; color: $text-muted; font-size: 26rpx; margin-top: 120rpx; }
 .load-err { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-top: 24rpx; padding: 20rpx 24rpx; border-radius: $radius-card; background: #fdf3e0; }
 .le-txt { flex: 1; font-size: 24rpx; color: #b45309; }

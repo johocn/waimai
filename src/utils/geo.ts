@@ -39,61 +39,73 @@ function cachePosition(p: GeoPoint): void {
     }
 }
 
+/** 进行中的定位请求：首页/结算/骑手导航并发调用时共享同一次定位，避免重复弹授权与重复等待 */
+let inflight: Promise<GeoPoint | null> | null = null;
+
 /** 获取当前定位：优先缓存；微信内优先 JS-SDK（最可靠），再退浏览器定位；失败/拒绝/超时返回 null（调用方降级，不阻断页面） */
 export async function getCurrentPosition(force = false): Promise<GeoPoint | null> {
     if (!force) {
         const cached = readCachedPosition();
         if (cached) return cached;
     }
-    // #ifdef H5
-    try {
-        // 微信浏览器的 navigator.geolocation 常被拒；JS-SDK getLocation 走公众号授权，成功率明显更高。
-        // 签名请求/JS-SDK 初始化也可能挂起：超过 5s 就视为不可用，转浏览器定位，避免自动定位一直转圈。
-        const { getWxLocation } = await import('./wechat');
-        const wxPos = await Promise.race([
-            getWxLocation(),
-            new Promise<null>(resolve => setTimeout(() => resolve(null), 5000)),
-        ]);
-        if (wxPos) {
-            cachePosition(wxPos);
-            return wxPos;
+    if (inflight) return inflight;
+    const task = (async (): Promise<GeoPoint | null> => {
+        // #ifdef H5
+        try {
+            // 微信浏览器的 navigator.geolocation 常被拒；JS-SDK getLocation 走公众号授权，成功率明显更高。
+            // 签名请求/JS-SDK 初始化也可能挂起：超过 5s 就视为不可用，转浏览器定位，避免自动定位一直转圈。
+            const { getWxLocation } = await import('./wechat');
+            const wxPos = await Promise.race([
+                getWxLocation(),
+                new Promise<null>(resolve => setTimeout(() => resolve(null), 5000)),
+            ]);
+            if (wxPos) {
+                cachePosition(wxPos);
+                return wxPos;
+            }
+        } catch {
+            /* 非微信/签名不可用：继续走浏览器定位 */
         }
-    } catch {
-        /* 非微信/签名不可用：继续走浏览器定位 */
+        // #endif
+        return new Promise<GeoPoint | null>(resolve => {
+            let done = false;
+            const finish = (p: GeoPoint | null) => {
+                if (done) return;
+                done = true;
+                resolve(p);
+            };
+            const timer = setTimeout(() => finish(null), LOCATION_TIMEOUT_MS);
+            uni.getLocation({
+                type: 'gcj02',
+                // 浏览器定位要 GPS 精度：默认粗定位会把详细地址带到几百米外的路口
+                isHighAccuracy: true,
+                highAccuracyExpireTime: LOCATION_TIMEOUT_MS - 1000,
+                success: (res: any) => {
+                    clearTimeout(timer);
+                    const lat = Number(res?.latitude);
+                    const lng = Number(res?.longitude);
+                    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish(null);
+                    // 精度差也要用：微信/部分浏览器只能给到 IP 粗定位（甚至不带 accuracy），
+                    // 直接丢弃会让「自动定位」整体失败；改为照常回填，由调用方根据 accuracy 提示核对。
+                    const point: GeoPoint = { lat, lng };
+                    const accuracy = Number(res?.accuracy);
+                    if (Number.isFinite(accuracy) && accuracy > 0) point.accuracy = accuracy;
+                    cachePosition(point);
+                    finish(point);
+                },
+                fail: () => {
+                    clearTimeout(timer);
+                    finish(null);
+                },
+            } as any);
+        });
+    })();
+    inflight = task;
+    try {
+        return await task;
+    } finally {
+        if (inflight === task) inflight = null;
     }
-    // #endif
-    return new Promise<GeoPoint | null>(resolve => {
-        let done = false;
-        const finish = (p: GeoPoint | null) => {
-            if (done) return;
-            done = true;
-            resolve(p);
-        };
-        const timer = setTimeout(() => finish(null), LOCATION_TIMEOUT_MS);
-        uni.getLocation({
-            type: 'gcj02',
-            // 浏览器定位要 GPS 精度：默认粗定位会把详细地址带到几百米外的路口
-            isHighAccuracy: true,
-            highAccuracyExpireTime: LOCATION_TIMEOUT_MS - 1000,
-            success: (res: any) => {
-                clearTimeout(timer);
-                const lat = Number(res?.latitude);
-                const lng = Number(res?.longitude);
-                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish(null);
-                // 精度差也要用：微信/部分浏览器只能给到 IP 粗定位（甚至不带 accuracy），
-                // 直接丢弃会让「自动定位」整体失败；改为照常回填，由调用方根据 accuracy 提示核对。
-                const point: GeoPoint = { lat, lng };
-                const accuracy = Number(res?.accuracy);
-                if (Number.isFinite(accuracy) && accuracy > 0) point.accuracy = accuracy;
-                cachePosition(point);
-                finish(point);
-            },
-            fail: () => {
-                clearTimeout(timer);
-                finish(null);
-            },
-        } as any);
-    });
 }
 
 /** 球面直线距离（米），校园短距离估算足够 */
@@ -115,6 +127,21 @@ export function distanceMeters(point: GeoPoint, item: { lat?: number | null; lng
     const lng = Number(item.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
     return haversineMeters(point, { lat, lng });
+}
+
+/** 在一组带坐标的地点中找离当前位置最近的一个（坐标缺失的条目跳过；无定位/无坐标返回 null） */
+export function findNearestByPosition<T extends { lat?: number | null; lng?: number | null }>(
+    pos: GeoPoint | null,
+    places: T[],
+): { item: T; distance: number } | null {
+    if (!pos || !Array.isArray(places)) return null;
+    let best: { item: T; distance: number } | null = null;
+    for (const item of places) {
+        const d = distanceMeters(pos, item);
+        if (d == null) continue;
+        if (!best || d < best.distance) best = { item, distance: d };
+    }
+    return best;
 }
 
 /** 标注送达点：默认中心来源（按优先级从高到低） */

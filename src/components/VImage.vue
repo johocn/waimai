@@ -43,11 +43,23 @@ function toPx(v: string): string {
 
 const optimizedUrl = computed(() => {
     if (hasError.value || !props.src) return fallback;
-    // OSS image processing for thumbnails
-    if (props.src.includes(`aliyuncs.com`) || props.src.includes(`oss`)) {
-        return props.src + `?x-oss-process=image/resize,w_400/quality,q_` + props.quality + `/format,webp`;
+    // Vendure asset preview 是相对路径（如 preview/c0/xxx.jpg），H5 下浏览器会按当前路由拼接导致 404。
+    // 拼上 shop-api 的 origin（与 getShopApiUrl 同源），保证图片能加载。
+    let src = props.src;
+    if (src.startsWith('preview/') || src.startsWith('source/')) {
+        // #ifdef H5
+        src = window.location.origin + '/' + src;
+        // #endif
+        // #ifndef H5
+        // 小程序/App 没有 window，但 uni-app 的 image 对相对路径也解析不了，用 API URL 兜底
+        src = '/shop-api/' + src;
+        // #endif
     }
-    return props.src;
+    // OSS image processing for thumbnails
+    if (src.includes(`aliyuncs.com`) || src.includes(`oss`)) {
+        return src + `?x-oss-process=image/resize,w_400/quality,q_` + props.quality + `/format,webp`;
+    }
+    return src;
 });
 
 const sizeStyle = computed(() => ({ width: toPx(props.width), height: toPx(props.height) }));

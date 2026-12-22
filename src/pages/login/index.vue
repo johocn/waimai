@@ -101,7 +101,17 @@ function isSafeRedirect(path: string): boolean {
 onLoad((query: any) => {
     if (query?.redirect) {
         const redirect = decodeURIComponent(query.redirect);
-        if (isSafeRedirect(redirect)) redirectUrl.value = redirect;
+        if (isSafeRedirect(redirect)) {
+            redirectUrl.value = redirect;
+            // 微信/支付宝/抖音/SSO 跳转后回到登录页会丢失 query.redirect，先落 sessionStorage 保住回跳目标
+            try { sessionStorage.setItem('login_redirect', redirect); } catch { /* 忽略 */ }
+        }
+    } else {
+        // OAuth 回调回来：恢复之前保存的回跳地址（含店铺 token，避免结算页落默认渠道）
+        try {
+            const saved = sessionStorage.getItem('login_redirect') || '';
+            if (saved && isSafeRedirect(saved)) redirectUrl.value = saved;
+        } catch { /* 忽略 */ }
     }
 });
 
@@ -164,7 +174,16 @@ onMounted(async () => {
     // #endif
 });
 
+function persistRedirectForOAuth() {
+    // #ifdef H5
+    try {
+        if (redirectUrl.value) sessionStorage.setItem('login_redirect', redirectUrl.value);
+    } catch { /* 忽略 */ }
+    // #endif
+}
+
 function navigateAfterLogin() {
+    try { sessionStorage.removeItem('login_redirect'); } catch { /* 忽略 */ }
     if (redirectUrl.value) {
         // tabBar 页面只能用 switchTab，redirectTo 会失败
         const path = redirectUrl.value.split('?')[0];
@@ -292,6 +311,7 @@ function loginWithWechatH5(scope: 'snsapi_base' | 'snsapi_userinfo' = 'snsapi_ba
         ui.showToast(locale.t('login.wechatNotConfigured'));
         return;
     }
+    persistRedirectForOAuth();
     const redirectUri = encodeURIComponent(window.location.href.split('?')[0]);
     const state = scope === 'snsapi_base' ? 'wechat_base' : 'wechat_userinfo';
     const oauthUrl = 'https://open.weixin.qq.com/connect/oauth2/authorize'
@@ -333,7 +353,8 @@ function loginWithAlipayH5() {
         ui.showToast(locale.t('login.alipayNotConfigured'));
         return;
     }
-    const redirectUri = encodeURIComponent(window.location.origin + '/#/pages/login/index');
+    persistRedirectForOAuth();
+    const redirectUri = encodeURIComponent(window.location.origin + import.meta.env.BASE_URL + '#/pages/login/index');
     window.location.href = `https://openauth.alipay.com/oauth2/publicAppAuthorize.htm?app_id=${alipayAppId}&scope=auth_user&redirect_uri=${redirectUri}`;
     // #endif
     // #ifdef MP-ALIPAY
@@ -359,7 +380,8 @@ function loginWithDouyinH5() {
         ui.showToast(locale.t('login.douyinNotConfigured'));
         return;
     }
-    const redirectUri = encodeURIComponent(window.location.origin + '/#/pages/login/index');
+    persistRedirectForOAuth();
+    const redirectUri = encodeURIComponent(window.location.origin + import.meta.env.BASE_URL + '#/pages/login/index');
     window.location.href = `https://developer.toutiao.com/openapi/oauth2/auth/v2/?app_id=${douyinAppId}&response_type=code&scope=user_info&redirect_uri=${redirectUri}`;
     // #endif
     // #ifdef MP-TOUTIAO
@@ -428,6 +450,7 @@ function getHashQueryParams(): Record<string, string> {
 
 function loginWithSso(provider: any) {
     // #ifdef H5
+    persistRedirectForOAuth();
     let unifiedLoginUrl: string;
     let params: Record<string, string>;
 

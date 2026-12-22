@@ -2,6 +2,7 @@ import { GraphQLClient } from 'graphql-request';
 import { getGraphQLClient, getShopApiUrl, getSessionToken } from '../client';
 import { useAuthStore } from '../../stores/auth';
 import { ORDER_FRAGMENT } from '../fragments';
+import { fetchStoreList } from './waimai';
 
 export async function getActiveOrder() {
     const client = getGraphQLClient();
@@ -48,6 +49,32 @@ export async function getOrdersForChannel(channelToken: string, options?: { take
     const query = `${ORDER_FRAGMENT}
         query OrdersInChannel($options: OrderListOptions) { myOrders(options: $options) { items { ...OrderDetail } totalItems } }`;
     return client.request(query, { options: { take: 10, sort: { createdAt: 'DESC' }, ...options } });
+}
+
+/**
+ * 解析订单所属店铺渠道 token（订单详情/结果页续付用）。
+ * shop-api 的 Order 不返回 channelToken：用店铺列表逐店按单号查询，命中即原店铺。
+ * 找不到（游客单/已删店铺等）返回空串，由调用方决定兜底。
+ */
+export async function resolveOrderChannelToken(code: string): Promise<string> {
+    if (!code) return '';
+    try {
+        const stores = (await fetchStoreList()).filter((s: any) => !!s?.channelToken);
+        if (!stores.length) return '';
+        const hit = await Promise.any(
+            stores.map(async (s: any) => {
+                const res: any = await getOrdersForChannel(s.channelToken, {
+                    take: 1,
+                    filter: { code: { eq: code } },
+                });
+                if (res?.myOrders?.items?.length) return String(s.channelToken);
+                throw new Error('miss');
+            }),
+        ).catch(() => '');
+        return hit || '';
+    } catch {
+        return '';
+    }
 }
 
 /**

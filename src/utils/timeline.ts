@@ -1,9 +1,16 @@
-// 履约时间线映射（设计 spec §5.4）
+// 履约时间线映射（设计 spec §5.4）——客户订单详情页
 //
-// 枚举校准（campus-delivery-plugin 实测，与计划文档初稿 PENDING/ASSIGNED 大写不同）：
-// - hallStatus（大厅/派单态，小写）：open（进大厅等骑手）/ grabbed（已被抢/派）/ no_rider_final（终态无骑手，留人工）
-// - deliveryStatus（骑手配送推进，小写，delivery-plugin 定义）：assigned（已指派未取货）→ in_progress（已取货配送中）→ delivered（已送达）/ exception
-// 后端无独立交接点事件：R1/R2 交接点以订单快照 handoverAt / 外部快递 delivered 判定。
+// 枚举校准（campus-delivery-plugin 实测）：
+// - hallStatus（小写）：''（未入厅）/ scheduled（预约待放量）/ pending_merchant（待商户接单出餐）
+//   → accepted（商户已接单待出餐）→ 出餐后按承运方分流：
+//     merchant_delivering（商户自送第一段）/ owned_pool（自营池等骑手接单）
+//     / owned_dispatched（自营骑手已接单送交接点）/ pending_dispatch（待推送外部快递）
+//     / third_party（外部快递运输中）/ open（已到交接点，进第二段大厅）
+//   → grabbed（第二段骑手已接单）→ deliveryStatus in_progress（已取货）→ delivered
+// - deliveryStatus（第二段骑手）：assigned（已指派未取货）→ in_progress → delivered / exception
+//
+// 勾选口径：done 只表达已经发生的事实（hallStatus / deliveryStatus / handoverAt），
+// 未发生的节点一律不打勾；节点集合与顺序按路线与第一段承运方固定，不随状态抖动。
 
 export interface TimelineNode { key: string; label: string; done: boolean }
 
@@ -15,6 +22,14 @@ export interface TimelineOpts {
     /** 第一段送达校园交接点时间（商户/自营/外部快递） */
     handoverAt?: string | null;
 }
+
+/** 第一段承运方 */
+type Carrier = 'merchant' | 'owned' | 'external' | 'campus';
+
+/** 商户已接单（pending_merchant 之后的状态；owned_pool 视为商户未接单/已超时转出） */
+const MERCHANT_ACCEPTED = ['accepted', 'merchant_delivering', 'pending_dispatch', 'third_party', 'open', 'grabbed', 'delivered'];
+/** 第一段已把货送到校园交接点（进入第二段大厅或更后） */
+const LEG1_ARRIVED = ['open', 'grabbed', 'delivered'];
 
 /** deliveryStatus → 进度档位：0 大厅无骑手 / 1 已指派 / 2 已取货 / 3 已送达 */
 function deliveryProgress(deliveryStatus: string | null): number {
@@ -37,92 +52,93 @@ function thirdPartyProgress(state: string | null | undefined): number {
     }
 }
 
+/** 第一段承运方判定：快照 deliveryPlan 优先，R2 兜底外部快递，其余按传信者直送 */
+function leg1Carrier(route: string, plan: string): Carrier {
+    if (plan === 'external_courier') return 'external';
+    if (plan === 'owned') return 'owned';
+    if (plan === 'merchant') return 'merchant';
+    if (route === 'R2') return 'external';
+    return 'campus';
+}
+
+/** 一段到底时的承运方文案（接单 / 取货节点） */
+function singleLegLabels(route: string, carrier: Carrier): { accept: string; pickup: string } {
+    if (carrier === 'external') return { accept: '外部快递接单', pickup: '外部快递已取件' };
+    if (carrier === 'owned') return { accept: '邻达帮骑手接单', pickup: '邻达帮骑手已取餐' };
+    if (route === 'R5') return { accept: '邻达帮骑手接单', pickup: '邻达帮骑手已取件' };
+    return { accept: '拾光传信者接单', pickup: '拾光传信者到店取餐' };
+}
+
 /**
- * R1/R2 恒两段（先到校园交接点，再由传信者接力）；R3 一段到底，按快照 deliveryPlan 切换节点；
- * R4/R5 与传信者直送同构。deliveryStatus 只表达校园骑手（第二段）。
+ * 时间线：R1/R2 恒两段（第一段到校园交接点 + 第二段拾光传信者上楼），R3 一段到底，
+ * R4 到店自取（详情页不展示），R5 跑腿单段。
  */
 export function buildTimeline(
     route: string | null,
     hallStatus: string | null,
     deliveryStatus: string | null,
-    leg1Status?: string | null,
+    _leg1Status?: string | null,
     opts?: TimelineOpts,
 ): TimelineNode[] {
-    const p = deliveryProgress(deliveryStatus);
-    const tp = thirdPartyProgress(opts?.thirdPartyState);
-    const hs = (hallStatus ?? '').toLowerCase();
-    const plan = opts?.deliveryPlan ?? '';
-    // 预约单（plan 3.1）：已支付未放量，到点前 30min 自动进入调度——首节点替换为预约提示
-    if (hs === 'scheduled') {
-        return [
-            { key: 'scheduled', label: '预约单 · 到点前30分钟自动进入调度', done: false },
-            { key: 'merchant_accept', label: '商家接单', done: false },
-            ...buildTimeline(route, null, null, leg1Status, opts).slice(1).filter(n => n.key !== 'merchant_accept'),
-        ];
+    const rawHs = (hallStatus ?? '').toLowerCase();
+    // 预约单未放量：除「已支付」外全部未开始，顺序保持固定
+    const scheduled = rawHs === 'scheduled';
+    const hs = scheduled ? '' : rawHs;
+    const p = scheduled ? 0 : deliveryProgress(deliveryStatus);
+    const tp = scheduled ? 0 : thirdPartyProgress(opts?.thirdPartyState);
+    const r = (route ?? '').toUpperCase();
+    const relay = r === 'R1' || r === 'R2';
+    const carrier = leg1Carrier(r, opts?.deliveryPlan ?? '');
+
+    const nodes: TimelineNode[] = [{ key: 'paid', label: '订单已支付', done: true }];
+    if (scheduled) nodes.push({ key: 'scheduled', label: '预约单 · 到点前30分钟自动进入配送调度', done: false });
+
+    // 两段接力（R1/R2 且第一段承运方已明确）：第一段 → 交接点 → 第二段传信者
+    if (relay && carrier !== 'campus') {
+        // deliveryStatus 在同一订单上先后代表第一段自营骑手与第二段传信者，
+        // 只有进入第二段阶段（open/grabbed/delivered）后才归第二段使用。
+        const leg2Phase = ['open', 'grabbed', 'delivered'].includes(hs);
+        const p2 = leg2Phase ? p : 0;
+        const leg2Delivered = p2 >= 3 || hs === 'delivered';
+        const leg1Arrived = !!opts?.handoverAt
+            || LEG1_ARRIVED.includes(hs)
+            || (carrier === 'external' && tp >= 4);
+        const acceptLabel = carrier === 'merchant'
+            ? '商户接单备餐'
+            : carrier === 'owned' ? '邻达帮骑手接单（第一段）' : '外部快递接单';
+        const arriveLabel = carrier === 'merchant'
+            ? '商户已送达校园交接点'
+            : carrier === 'owned' ? '邻达帮骑手已送达校园交接点' : '外部快递已送达校园交接点';
+        const acceptDone = carrier === 'merchant'
+            ? MERCHANT_ACCEPTED.includes(hs)
+            : carrier === 'owned' ? (hs === 'owned_dispatched' || leg1Arrived) : (tp >= 2 || leg1Arrived);
+        nodes.push(
+            { key: 'leg1_accept', label: acceptLabel, done: acceptDone },
+            { key: 'leg1_arrive', label: arriveLabel, done: leg1Arrived },
+            { key: 'relay_assign', label: '拾光传信者接力接单（第二段）', done: p2 >= 1 || hs === 'grabbed' || leg2Delivered },
+            { key: 'relay_pickup', label: '拾光传信者取货（核对交接码）', done: p2 >= 2 || leg2Delivered },
+            { key: 'leg2_delivering', label: '第二段 · 配送上楼', done: leg2Delivered },
+            { key: 'delivered', label: '已送达', done: leg2Delivered },
+        );
+        return nodes;
     }
 
-    // R1 / R2：恒两段。第一段为商户/自营快递（R1）或外部快递（R2），第二段传信者
-    if (route === 'R1' || route === 'R2') {
-        // 降级单（缺交接点/商户超时/外部失败 → deliveryPlan=campus_rider）：实际只有一段，
-        // 不能再渲染两段（否则第二段永远完不成），按传信者到店取餐直送展示
-        const degraded = !!plan && !['merchant', 'owned', 'external_courier'].includes(plan);
-        if (degraded) {
-            return [
-                { key: 'merchant_accept', label: '商家接单', done: true },
-                { key: 'pickup', label: '拾光传信者到店取餐', done: p >= 2 },
-                { key: 'delivering', label: '配送中', done: p >= 3 || hs === 'delivered' },
-                { key: 'delivered', label: '已送达', done: p >= 3 || hs === 'delivered' },
-            ];
-        }
-        // 第一段完成：外部快递已送达 / 已写交接时间 / 已进接力大厅或已送达
-        const handed = tp >= 4 || !!opts?.handoverAt || ['open', 'grabbed', 'delivered'].includes(hs);
-        const externalFirstLeg = route === 'R2' || plan === 'external_courier';
-        const ownedFirstLeg = route === 'R1' && plan === 'owned';
-        return [
-            { key: 'merchant_accept', label: '商家接单', done: true },
-            {
-                key: 'leg1_dispatch',
-                label: externalFirstLeg ? '外部快递接单' : ownedFirstLeg ? '自营快递接单' : '商户接单配送',
-                done: externalFirstLeg ? tp >= 2 : true,
-            },
-            {
-                key: 'leg1_arrive',
-                label: externalFirstLeg ? '外部快递已送达交接点' : ownedFirstLeg ? '自营快递已送达交接点' : '商户已送达交接点',
-                done: handed,
-            },
-            { key: 'handover', label: '拾光传信者接力取货（拍照确认）', done: hs === 'grabbed' || p >= 2 || hs === 'delivered' },
-            { key: 'upstairs', label: '第二程 · 配送上楼', done: p >= 2 || hs === 'delivered' },
-            { key: 'delivered', label: '已送达', done: p >= 3 || hs === 'delivered' },
-        ];
-    }
-
-    // R3：一段到底，按第一段承运方切换节点
-    if (route === 'R3') {
-        if (plan === 'external_courier') {
-            return [
-                { key: 'merchant_accept', label: '商家接单', done: true },
-                { key: 'external_accept', label: '外部快递接单', done: tp >= 2 },
-                { key: 'external_pickup', label: '外部快递已取餐', done: tp >= 3 },
-                { key: 'delivered', label: '已送达', done: tp >= 4 || hs === 'delivered' },
-            ];
-        }
-        if (plan === 'owned') {
-            return [
-                { key: 'merchant_accept', label: '商家接单', done: true },
-                { key: 'owned_accept', label: '自营快递接单', done: ['owned_dispatched', 'delivered'].includes(hs) || p >= 1 },
-                { key: 'delivering', label: '自营快递配送中', done: p >= 2 || hs === 'delivered' },
-                { key: 'delivered', label: '已送达', done: p >= 3 || hs === 'delivered' },
-            ];
-        }
-    }
-
-    // R3 默认（传信者）/ R4 / R5：单段
-    return [
-        { key: 'merchant_accept', label: '商家接单', done: true },
-        { key: 'pickup', label: '拾光传信者取餐', done: p >= 2 },
-        { key: 'delivering', label: '配送中', done: p >= 3 || hs === 'delivered' },
-        { key: 'delivered', label: '已送达', done: p >= 3 || hs === 'delivered' },
-    ];
+    // 一段到底：R3（自营/外部/传信者）、R1/R2 降级直送、R5 跑腿
+    const delivered = p >= 3 || hs === 'delivered';
+    const pickedUp = p >= 2 || delivered;
+    const assigned = p >= 1 || hs === 'grabbed' || delivered;
+    const labels = singleLegLabels(r, carrier);
+    const acceptDone = carrier === 'external'
+        ? (tp >= 2 || delivered)
+        : carrier === 'owned' ? (assigned || hs === 'owned_dispatched' || delivered) : assigned;
+    const pickupDone = carrier === 'external' ? (tp >= 3 || delivered) : pickedUp;
+    nodes.push(
+        { key: 'rider_assign', label: labels.accept, done: acceptDone },
+        { key: 'rider_pickup', label: labels.pickup, done: pickupDone },
+        { key: 'delivering', label: carrier === 'merchant' ? '商户配送中' : '配送中', done: delivered },
+        { key: 'delivered', label: '已送达', done: delivered },
+    );
+    return nodes;
 }
 
 /** 是否已到「无骑手」终态（前端停轮询 + 人工介入提示） */

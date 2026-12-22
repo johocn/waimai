@@ -546,6 +546,7 @@
 import { fmtUser, storeDayKey } from '../../utils/datetime';
 import { ref, computed, onMounted, nextTick } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
+import VImage from '../../components/VImage.vue';
 import PickupLocationSheet from '../../components/PickupLocationSheet.vue';
 import RegionPicker from '../../components/RegionPicker.vue';
 import LocationPicker from '../../components/LocationPicker.vue';
@@ -555,11 +556,12 @@ import { useUIStore } from '../../stores/ui';
 import { getActiveOrder, getEligibleShippingMethods, getOrderByCode } from '../../api/queries/order';
 import { getActiveCustomer, getEligiblePaymentMethods } from '../../api/queries/user';
 import { getPickupLocations } from '../../api/queries/pickup';
-import { setOrderShippingAddress, setOrderShippingMethod, transitionOrderToState, addPaymentToOrder, setOrderPickupLocation, cancelPayment, setOrderCustomFields } from '../../api/mutations/checkout';
+import { setOrderShippingAddress, setOrderShippingMethod, transitionOrderToState, addPaymentToOrder, setOrderPickupLocation, setOrderCustomFields, switchOrderPaymentMethod } from '../../api/mutations/checkout';
 import { setDeliveryTarget, fetchZones, fetchBuildings, fetchSlots, fetchSchools } from '../../api/mutations/campus';
 import { createCustomerAddress, updateCustomerAddress, deleteCustomerAddress } from '../../api/mutations/address';
 import { handlePayment, type PaymentMethod } from '../../composables/usePayment';
 import { resumePay } from '../../utils/resume-pay';
+import { clearPendingPay, readPendingPay, rememberPendingPay, reopenAuthorizedPay } from '../../utils/reopen-pay';
 import { useTenantStore } from '../../stores/tenant';
 import { fetchStoreList, fetchProductListForChannel } from '../../api/queries/waimai';
 import { addItemToOrderInChannel } from '../../api/mutations/cart';
@@ -568,7 +570,7 @@ import { filterCampusRoutes } from '../../utils/errand';
 import { parseInvoiceTitles, type InvoiceTitle } from '../../utils/profile-mapping';
 import { useAuthStore } from '../../stores/auth';
 import { checkAuth } from '../../composables/useAuthGuard';
-import { getCurrentPosition, distanceMeters, geoFailHintKey, reverseGeocodeEx, type GeoAddress } from '../../utils/geo';
+import { getCurrentPosition, distanceMeters, findNearestByPosition, geoFailHintKey, reverseGeocodeEx, type GeoAddress } from '../../utils/geo';
 import { formatAddressText } from '../../utils/address-parse';
 import { geoToAddressFields, pickBuilding as pickCampusBuilding, pickSchool as pickCampusSchool, pickZone as pickCampusZone } from '../../utils/address-autofill';
 import { addonDisplayText } from '../../utils/addon-fee';
@@ -585,7 +587,8 @@ import { estimateDiscountFen, pickBestCoupon, couponUnavailableReason, type Coup
 import { lineNoteViews, lineNoteSegments, composeNote, clearStoreNotes, type LineNoteView } from '../../utils/line-notes';
 import { etaRange, etaClockText } from '../../utils/delivery-eta';
 import { ADDON_FEE_SKU, quoteAddonFeePerLine } from '../../utils/addon-fee';
-import { classifyPayOutcome } from '../../utils/pay-status';
+import { classifyPayOutcome, isReopenablePayState } from '../../utils/pay-status';
+import { isShopChannelToken } from '../../api/client';
 
 type ShippingCategory = 'shipping' | 'store-pickup';
 type TabKey = 'campus' | ShippingCategory;
@@ -724,8 +727,9 @@ function composeOrderNote(): string | null {
   const segs = lineNoteSegments(lineNotes.value);
   return composeNote([prefLabel, readDeliveryPrefNote(), orderNote.value.trim(), ...tasteParts.value], segs, 200) || null;
 }
-/** 当前店铺 token（单品备注按店铺隔离） */
-const currentChannelToken = computed(() => storeMeta.value.channelToken || tenantStore.token || '');
+/** 当前店铺 token（单品备注按店铺隔离；不回退默认渠道） */
+const currentChannelToken = computed(() => storeMeta.value.channelToken
+    || (isShopChannelToken(tenantStore.token) ? tenantStore.token : ''));
 /** 刷新计数：本机存储非响应式，清除后手动触发重算 */
 const notesTick = ref(0);
 const lineNotes = computed<LineNoteView[]>(() => {
@@ -986,6 +990,12 @@ function lineAddonText(l: any): string {
 }
 /** 去购物车改数量（结算页数量只读，避免绕过起送价/优惠/时段校验） */
 function goCart() {
+    // 已落账订单（PaymentAuthorized 等 active=false 的状态）没有 activeOrder，
+    // 跳到购物车会看到空购物车 → 改为提示，引导「再来一单」。
+    if (cart.order && cart.order.active === false) {
+        uni.showToast({ title: locale.t('checkout.orderNotEditable'), icon: 'none' });
+        return;
+    }
     const pages = getCurrentPages();
     const prev: any = pages[pages.length - 2];
     if (prev?.route === 'pkg-order/pages/cart') { uni.navigateBack(); return; }
@@ -1007,6 +1017,25 @@ const contactName = ref('');
 const contactPhone = ref('');
 // 店铺标识（menu 透传 cid/shop）：下单成功后写「常买商品」，并按渠道隔离记录
 const storeMeta = ref<{ channelId?: string; storeName?: string; channelToken?: string; routes?: string }>({});
+/** 本页进入时的原始查询串：登录/重新授权回跳必须完整带回（尤其是店铺 token），否则会落默认渠道 */
+const selfQuery = ref('');
+
+/** 本结算页自身路径（保留全部参数），用于登录后回到同一店铺结算 */
+function selfPageUrl(): string {
+    return '/pkg-order/pages/checkout' + (selfQuery.value ? '?' + selfQuery.value : '');
+}
+
+/** 空购物车/无效店铺时退回上一页（无历史则回首页） */
+function leaveEmptyCheckout(): void {
+    setTimeout(() => {
+        const pages = getCurrentPages();
+        if (pages.length > 1) {
+            uni.navigateBack({ fail: () => uni.switchTab({ url: '/pages/home/index' }) });
+        } else {
+            uni.switchTab({ url: '/pages/home/index' });
+        }
+    }, 700);
+}
 
 // checkout 可选路线（R1/R2/R3 保序）；校内地址固定 R1（两段），校外地址固定 R3（单段），不开放手动切换
 const campusRouteOptions = computed(() => filterCampusRoutes(campusRoutes.value));
@@ -1055,7 +1084,8 @@ function toggleRoute() {
 async function loadStoreRoutes() {
     try {
         const stores = await fetchStoreList();
-        const storeToken = storeMeta.value.channelToken || tenantStore.token;
+        const storeToken = storeMeta.value.channelToken
+            || (isShopChannelToken(tenantStore.token) ? tenantStore.token : '');
         const store = stores.find((s: any) => s.channelToken === storeToken);
         // 店铺坐标 = 本单配送目标起点，供「标注送达位置」地图兜底定位
         const sLat = Number(store?.storeLat);
@@ -1181,15 +1211,8 @@ async function locateNearestCampusTarget(): Promise<{ zoneId: string; buildingId
         const pos = await getCurrentPosition();
         if (!pos) return null;
         const all = await fetchBuildings(undefined, currentChannelToken.value);
-        let best: { zoneId: string; buildingId: string; distance: number } | null = null;
-        for (const b of all) {
-            const d = distanceMeters(pos, b);
-            if (d == null) continue;
-            if (!best || d < best.distance) {
-                best = { zoneId: String(b.zoneId), buildingId: String(b.id), distance: d };
-            }
-        }
-        return best ? { zoneId: best.zoneId, buildingId: best.buildingId } : null;
+        const nearest = findNearestByPosition(pos, all);
+        return nearest ? { zoneId: String(nearest.item.zoneId), buildingId: String(nearest.item.id) } : null;
     } catch {
         return null;
     }
@@ -1220,6 +1243,8 @@ function saveNearestTarget(target: { zoneId: string; buildingId: string }) {
         buildingId: target.buildingId,
         buildingName: building?.name ?? '',
         at: Date.now(),
+        auto: true,
+        channelToken: currentChannelToken.value || undefined,
     }));
 }
 
@@ -1395,6 +1420,7 @@ async function saveCampusTarget(): Promise<boolean> {
             buildingId: String(buildingId.value),
             buildingName: building.name ?? '',
             at: Date.now(),
+            channelToken: currentChannelToken.value || undefined,
         }));
         saveTargetOptions();
     }
@@ -2131,8 +2157,27 @@ onMounted(async () => {
         }
     } catch (e) { /* 云端异常保持本机 */ }
     try {
-        const orderRes: any = await getActiveOrder();
-        if (orderRes.activeOrder) cart.setOrder(orderRes.activeOrder);
+        // 只有店铺渠道才查询 activeOrder：缺 token/默认渠道会取到默认渠道残留购物车并按默认价展示
+        if (isShopChannelToken(storeMeta.value.channelToken || '')) {
+            const orderRes: any = await getActiveOrder();
+            if (orderRes?.activeOrder && Number(orderRes.activeOrder.totalQuantity ?? 0) > 0) {
+                cart.setOrder(orderRes.activeOrder);
+            } else if (!isReopenablePayState(cart.order)) {
+                // 已下单/已失效订单：清掉本地残留，避免返回后再结算提交时后端报「购物车为空」
+                cart.clearCart();
+            }
+        } else {
+            cart.clearCart();
+            ui.showToast(locale.t('menu.shopNotFound'));
+            leaveEmptyCheckout();
+            return;
+        }
+        // 无有效购物车且无待付单：直接退回上一页，避免停留在空结算页显示运费/提交报「购物车为空」
+        if ((!cart.order?.id || !(cart.order.lines ?? []).length) && !readPendingPay(currentChannelToken.value)) {
+            ui.showToast(locale.t('cart.empty'));
+            leaveEmptyCheckout();
+            return;
+        }
 
         const [shipRes, payRes]: any = await Promise.all([getEligibleShippingMethods(), getEligiblePaymentMethods()]);
         shippingMethods.value = shipRes.eligibleShippingMethods || [];
@@ -2299,7 +2344,7 @@ function reauthWechatLogin() {
     authStore.logout();
     uni.showToast({ title: locale.t('checkout.wechatReauth'), icon: 'none', duration: 1800 });
     setTimeout(() => {
-        uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pkg-order/pages/checkout') });
+        uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(selfPageUrl()) });
     }, 900);
 }
 
@@ -2337,6 +2382,8 @@ async function payCurrentOrder(method: string): Promise<{ code: string; status: 
     // Add payment
     const payRes: any = await addPaymentToOrder(method, paymentMetadata);
     const order = payRes.addPaymentToOrder;
+    // 同步本地订单状态（PaymentAuthorized / ArrangingPayment）：后续重开收银台与展示都按真实状态走
+    if (order?.id) cart.setOrder(order);
     // PM 拒单（如微信 openid 校验失败）返回 ErrorResult——openid 类错误先重置微信授权再回来重试
     if (order?.errorCode) {
         // #ifdef H5
@@ -2372,8 +2419,9 @@ async function payCurrentOrder(method: string): Promise<{ code: string; status: 
             // ArrangingPayment / Cancelled / 查询失败：未支付，允许用户回到结果页重新支付
             return { code: order.code, status: 'unpaid' };
         }
-        // 用户取消/失败：取消该笔 payment 让订单回到可支付状态（失败不阻断，仅提示）
-        try { await cancelPayment(lastPayment.id); } catch (e) { console.warn('[checkout] cancelPayment failed', e); }
+        // 用户在微信收银台取消（还没输密码）：保留这笔 Authorized payment（prepay 2 小时内可重开），
+        // 订单停在 PaymentAuthorized；本地记下待付单，刷新/返回后仍能继续支付，不再报「购物车为空」。
+        rememberPendingPay(currentChannelToken.value, { id: order.id, code: order.code });
         return { code: order.code, status: 'fail' };
     }
     if (order?.state === 'PaymentSettled' || order?.state === 'PaymentAuthorized') {
@@ -2391,7 +2439,12 @@ async function submitOrder() {
     if (submitting.value) return;
     // 最后一道前端闸门：未登录不允许提交订单（后端 campusSetDeliveryTarget 同样拒绝游客）
     if (!authStore.isLoggedIn) {
-        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pkg-order/pages/checkout') });
+        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(selfPageUrl()) });
+        return;
+    }
+    // 结算必须挂在具体店铺渠道：缺 token/默认渠道会导致按默认渠道价（如 25 元）重算下单
+    if (!isShopChannelToken(storeMeta.value.channelToken || '')) {
+        ui.showToast(locale.t('menu.shopNotFound'));
         return;
     }
     // 起送价硬拦截：未达标弹窗阻断（后端 min-order 硬校验同口径兜底）
@@ -2431,10 +2484,14 @@ async function submitOrder() {
                 code: String(cart.order.code),
                 channelToken: currentChannelToken.value,
                 totalWithTax: Number(cart.order.totalWithTax ?? 0),
+                method: String(selectedPayment.value || ''),
             });
             if (res.status === 'success' || res.status === 'pending') {
+                const paidCode = res.code || cart.order.code;
                 recordRecentItems();
-                uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(res.code || cart.order.code)}&status=${res.status}&token=${encodeURIComponent(storeMeta.value.channelToken || tenantStore.token || '')}` });
+                clearPendingPay(currentChannelToken.value);
+                cart.clearCart();
+                uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(paidCode)}&status=${res.status}&token=${encodeURIComponent(currentChannelToken.value)}` });
                 return;
             }
             if (res.status === 'blocked') {
@@ -2448,6 +2505,106 @@ async function submitOrder() {
             ui.hideLoading();
             submitting.value = false;
         }
+        return;
+    }
+    // 刷新/返回后内存里的订单已丢失（订单 PaymentAuthorized 时后端 activeOrder 为空）：
+    // 用本地记录的待付单直接重开收银台，避免用户再点提交只看到「购物车为空」。
+    const pendingToken = currentChannelToken.value;
+    const pending = !cart.order?.id ? readPendingPay(pendingToken) : null;
+    if (pending) {
+        submitting.value = true;
+        ui.showLoading();
+        try {
+            const targetMethod = String(selectedPayment.value || '');
+            // 刷新/返回后内存订单已丢失，用户改选货到付款：直接按待付单 ID 切换支付方式
+            if (toPlatformPayMethod(targetMethod) !== 'wechatpay') {
+                const switched = await switchOrderPaymentMethod(String(pending.id), targetMethod);
+                const nextOrder = switched?.campusSwitchOrderPaymentMethod;
+                if (nextOrder?.id) cart.setOrder(nextOrder);
+                const nextState = String(nextOrder?.state || '');
+                if (nextState === 'PaymentAuthorized' || nextState === 'PaymentSettled') {
+                    clearPendingPay(pendingToken);
+                    recordRecentItems();
+                    cart.clearCart();
+                    uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(nextOrder.code || pending.code)}&status=success&token=${encodeURIComponent(pendingToken)}` });
+                    return;
+                }
+                throw new Error(locale.t('checkout.payIncomplete'));
+            }
+            const res = await reopenAuthorizedPay({ id: pending.id, code: pending.code, channelToken: pendingToken });
+            if (res.status === 'success' || res.status === 'pending') {
+                clearPendingPay(pendingToken);
+                recordRecentItems();
+                cart.clearCart();
+                uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(res.code || pending.code)}&status=${res.status}&token=${encodeURIComponent(pendingToken)}` });
+                return;
+            }
+            clearPendingPay(pendingToken);
+            ui.showToast(res.message || locale.t('checkout.payClosedRestart'));
+        } catch (e: any) {
+            ui.showToast(e?.response?.errors?.[0]?.message || e.message);
+        } finally {
+            ui.hideLoading();
+            submitting.value = false;
+        }
+        return;
+    }
+    // 上次支付在微信收银台被取消：订单停在 PaymentAuthorized（Vendure 无回退边）。
+    // 若用户仍选微信，复用已 Authorized 的 JSAPI 预支付参数重开收银台；
+    // 若用户改选了货到付款等其它方式，则先切换支付方式（取消原微信授权 → 新方式加支付），不再拉起微信收银台。
+    if (isReopenablePayState(cart.order) && cart.order?.id && cart.order?.code) {
+        submitting.value = true;
+        ui.showLoading();
+        try {
+            const orderId = String(cart.order.id);
+            const orderCode = String(cart.order.code);
+            const targetMethod = String(selectedPayment.value || '');
+            if (toPlatformPayMethod(targetMethod) !== 'wechatpay') {
+                const switched = await switchOrderPaymentMethod(orderId, targetMethod);
+                const nextOrder = switched?.campusSwitchOrderPaymentMethod;
+                if (nextOrder?.id) cart.setOrder(nextOrder);
+                const nextState = String(nextOrder?.state || '');
+                if (nextState === 'PaymentAuthorized' || nextState === 'PaymentSettled') {
+                    clearPendingPay(pendingToken);
+                    recordRecentItems();
+                    cart.clearCart();
+                    uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(orderCode)}&status=success&token=${encodeURIComponent(pendingToken)}` });
+                    return;
+                }
+                throw new Error(locale.t('checkout.payIncomplete'));
+            }
+            const res = await reopenAuthorizedPay({
+                id: orderId,
+                code: orderCode,
+                channelToken: pendingToken,
+            });
+            if (res.status === 'success' || res.status === 'pending') {
+                const paidCode = res.code || orderCode;
+                clearPendingPay(pendingToken);
+                recordRecentItems();
+                cart.clearCart();
+                uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(paidCode)}&status=${res.status}&token=${encodeURIComponent(pendingToken)}` });
+                return;
+            }
+            ui.showToast(res.message || locale.t('checkout.payClosedRestart'));
+        } catch (e: any) {
+            ui.showToast(e?.response?.errors?.[0]?.message || e.message);
+        } finally {
+            ui.hideLoading();
+            submitting.value = false;
+        }
+        return;
+    }
+    // 本地已无有效购物车（已下单/已失效）：不再请求后端（否则 campusSetDeliveryTarget 报「购物车为空」）
+    if (!cart.order?.id || !(cart.order.lines ?? []).length) {
+        cart.clearCart();
+        ui.showToast(locale.t('cart.empty'));
+        return;
+    }
+    // 只有 AddingItems 的购物车才能继续提交；已落账/已取消等残留状态直接清理，避免按旧单再提交
+    if (String(cart.order?.state ?? '') !== 'AddingItems') {
+        cart.clearCart();
+        ui.showToast(locale.t('cart.empty'));
         return;
     }
     submitting.value = true;
@@ -2481,7 +2638,9 @@ async function submitOrder() {
         });
         // Transition to ArrangingPayment（上次支付未完成时订单已是该状态，重复流转会被后端拒绝，直接续付）
         if (String(cart.order?.state ?? '') !== 'ArrangingPayment') {
-            await transitionOrderToState('ArrangingPayment');
+            const trans: any = await transitionOrderToState('ArrangingPayment');
+            const transitioned = trans?.transitionOrderToState;
+            if (transitioned?.id) cart.setOrder(transitioned);
         }
         // P4-4 下单埋点（订单已成立，进入支付环节）
         track('submit_order', { method: selectedPayment.value, code: cart.order?.code || '' });
@@ -2495,8 +2654,12 @@ async function submitOrder() {
         }
         // P4-4 支付成功埋点（success=已结算；pending=已调起收银台待回调）
         track('pay_success', { method: selectedPayment.value, code: pay.code, state: pay.status });
+        // 已调起收银台/已结算：清掉本地待付记录与本地购物车（订单已非 active，避免返回后残留数量 1）
+        const payToken = currentChannelToken.value;
+        clearPendingPay(payToken);
         recordRecentItems();
-        uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(pay.code)}&status=${pay.status}&token=${encodeURIComponent(storeMeta.value.channelToken || tenantStore.token || '')}` });
+        cart.clearCart();
+        uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(pay.code)}&status=${pay.status}&token=${encodeURIComponent(payToken)}` });
     } catch (e: any) {
         ui.showToast(e?.response?.errors?.[0]?.message || e.message);
     } finally {
@@ -2519,7 +2682,7 @@ async function reloadActiveOrderQuietly() {
 /** 下单成功（含已调起待回调）：把本单商品写入「常买商品」，首页可一键加购 */
 function recordRecentItems() {
     const lines = cart.order?.lines ?? [];
-    const channelToken = storeMeta.value.channelToken || tenantStore.token || '';
+    const channelToken = currentChannelToken.value;
     if (!channelToken) return;
     // 单品备注已并入本单整单备注，下单成功后清空，避免带到下一单
     clearStoreNotes(channelToken);
@@ -2547,22 +2710,34 @@ onLoad((q: any) => {
     const qs = Object.entries(q || {})
         .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
         .join('&');
-    if (!checkAuth('/pkg-order/pages/checkout' + (qs ? '?' + qs : ''))) return;
+    selfQuery.value = qs;
+    if (!checkAuth(selfPageUrl())) return;
     const routes = String(q?.routes || '').split(',').map(s => s.trim()).filter(Boolean);
     campusRoutes.value = routes;
     if (!routes.includes('R3') && routes.includes('R1')) routeChoice.value = 'R1';
     minOrderFen.value = q?.minOrder ? Number(q.minOrder) : null;
     deliveryFeeFen.value = q?.dfee ? Number(q.dfee) : null;
+    // 店铺 token 兜底顺序：URL 参数 → 最近进入的店铺 → 当前全局 tenant（仅当它是店铺渠道）。
+    // 绝不回退到站点默认渠道：默认渠道存在残留购物车且商品按默认价（如 25 元）计价。
+    const qToken = q?.token ? decodeURIComponent(String(q.token)) : '';
+    const lastStoreToken = String(uni.getStorageSync('waimai_last_store_token') || '');
+    const shopToken = qToken
+        || (isShopChannelToken(lastStoreToken) ? lastStoreToken : '')
+        || (isShopChannelToken(tenantStore.token) ? tenantStore.token : '');
     storeMeta.value = {
         channelId: q?.cid ? String(q.cid) : undefined,
         storeName: q?.shop ? decodeURIComponent(String(q.shop)) : undefined,
-        channelToken: q?.token ? decodeURIComponent(String(q.token)) : (tenantStore.token || ''),
+        channelToken: shopToken,
         routes: routes.join(','),
     };
     // 结算页后续的 shop-api 调用（写配送目标、改状态、支付）都按「本单店铺渠道」走：
     // 购物车/直购链接可能带着店铺 token，但全局 tenant 可能已被复位成默认渠道（如从主站切回），
     // 不切换就会出现「分区不属于当前店铺」。这里显式切到店铺渠道。
-    if (storeMeta.value.channelToken) void tenantStore.switchTenant(storeMeta.value.channelToken);
+    if (isShopChannelToken(shopToken)) {
+        void tenantStore.switchTenant(shopToken);
+    } else {
+        cart.clearCart();
+    }
     // 「去使用」预挂券（my-coupons 写入）：购物车就绪后消费（onMounted consumePrefillCoupon）
     prefillCouponCode.value = String(uni.getStorageSync('checkout_prefill_coupon') || '');
     loadStoreRoutes();

@@ -1,6 +1,61 @@
 import { wxRequestPayment, redirectPayment, getPlatform } from "../utils/platform";
 
-export type PaymentMethod = "wechatpay" | "alipay" | "cod" | "balance-pay" | "aggregate-pay";
+export type PaymentMethod =
+    | "wechatpay" | "wechatpay-mp" | "wechatpay-h5" | "wechatpay-jsapi"
+    | "alipay" | "cod" | "cash-on-delivery" | "balance-pay" | "aggregate-pay";
+
+/** 是否微信支付系方法（wechatpay / wechatpay-mp / wechatpay-jsapi / wechatpay-h5） */
+export function isWechatpayMethod(method: string): boolean {
+    return method === "wechatpay" || method.startsWith("wechatpay-");
+}
+
+/** 是否微信内置浏览器（H5）：公众号 JSAPI 只能在微信内调起 */
+export function isWechatBrowser(): boolean {
+    // #ifdef H5
+    return typeof navigator !== "undefined" && /MicroMessenger/i.test(navigator.userAgent || "");
+    // #endif
+    // #ifndef H5
+    return false;
+    // #endif
+}
+
+/**
+ * 微信支付兜底候选顺序（按运行环境）：
+ * - 小程序：wechatpay-mp → wechatpay
+ * - 微信内 H5：wechatpay-jsapi（公众号 JSAPI）→ wechatpay-h5（H5 支付）→ wechatpay
+ * - 微信外 H5：wechatpay-h5 → wechatpay → wechatpay-jsapi（仅微信内可用，放最后兜底并给出提示）
+ * - APP：wechatpay
+ */
+export function resolveWechatMethodCandidates(): string[] {
+    // #ifdef MP-WEIXIN
+    return ["wechatpay-mp", "wechatpay"];
+    // #endif
+    // #ifdef H5
+    return isWechatBrowser()
+        ? ["wechatpay-jsapi", "wechatpay-h5", "wechatpay"]
+        : ["wechatpay-h5", "wechatpay", "wechatpay-jsapi"];
+    // #endif
+    // #ifdef APP-PLUS
+    return ["wechatpay"];
+    // #endif
+}
+
+/** 在可用 code 列表中按兜底顺序选出唯一微信支付方式 code；无命中返回空串 */
+export function pickWechatMethodCode(codes: string[]): string {
+    return resolveWechatMethodCandidates().find((c) => codes.includes(c)) || "";
+}
+
+/** 过滤 code 列表：非微信支付方式保留；微信支付系只保留当前端兜底链命中的那一个 */
+export function filterWechatCodesForRuntime(codes: string[]): string[] {
+    const picked = pickWechatMethodCode(codes);
+    return codes.filter((c) => !isWechatpayMethod(c) || c === picked);
+}
+
+/** 过滤支付方式列表：非微信支付方式保留；微信支付系只保留当前端兜底链命中的那一个 */
+export function filterWechatMethodsForRuntime<T extends { code: string }>(list: T[]): T[] {
+    const picked = pickWechatMethodCode(list.map((m) => m.code));
+    return list.filter((m) => !isWechatpayMethod(m.code) || m.code === picked);
+}
 
 /**
  * 公众号 JSAPI 支付：通过 WeixinJSBridge 调起微信收银台。
@@ -63,9 +118,8 @@ export async function handlePayment(
     paymentData: any,
 ): Promise<PaymentResult> {
     const platform = getPlatform();
-
-    switch (method) {
-        case "wechatpay":
+    // 微信支付系（wechatpay / wechatpay-mp / wechatpay-jsapi / wechatpay-h5）统一走此分支
+    if (isWechatpayMethod(method)) {
             if (platform === "mp-weixin") {
                 // WeChat JSAPI payment in mini-program: 后端返回完整签名参数
                 // Shop API 的 Payment.metadata 只暴露 metadata.public 字段
@@ -83,7 +137,8 @@ export async function handlePayment(
                     return { success: false, message: e.errMsg || "支付取消" };
                 }
             } else if (platform === "h5") {
-                const pub = paymentData.metadata?.public || paymentData.metadata || {};
+                // Shop API 的 Payment.metadata 只暴露 metadata.public 字段；部分接口直接返回扁平 pay 对象
+                const pub = paymentData.metadata?.public || paymentData.metadata || paymentData || {};
                 // 公众号 JSAPI：后端返回完整签名参数，须用 WeixinJSBridge 调起收银台
                 if (pub.payType === "jsapi") {
                     return await jsapiPay(pub);
@@ -119,34 +174,37 @@ export async function handlePayment(
                 // #endif
                 return { success: false, message: "不支持的支付方式" };
             }
-
-        case "alipay":
-            if (paymentData.payUrl || paymentData.metadata?.payUrl) {
-                redirectPayment(paymentData.payUrl || paymentData.metadata.payUrl);
-                return { success: true, message: "请在支付宝中完成支付" };
-            }
-            // #ifdef APP-PLUS
-            return new Promise((resolve) => {
-                uni.requestPayment({
-                    provider: "alipay",
-                    orderInfo: paymentData.orderString || paymentData.metadata?.orderString,
-                    success: () => resolve({ success: true, orderCode: paymentData.orderCode }),
-                    fail: (err: any) => resolve({ success: false, message: err.errMsg }),
-                });
-            });
-            // #endif
-            return { success: false, message: "支付宝支付参数缺失" };
-
-        case "cod":
-            return { success: true, message: "货到付款，请在收货时支付" };
-
-        case "aggregate-pay":
-            return { success: true, message: "已扫码聚合收款码，请确认到账后发货" };
-
-        case "balance-pay":
-            return { success: true, message: "余额支付成功" };
-
-        default:
-            return { success: false, message: "未知支付方式: " + method };
     }
+
+    if (method === "alipay") {
+        if (paymentData.payUrl || paymentData.metadata?.payUrl) {
+            redirectPayment(paymentData.payUrl || paymentData.metadata.payUrl);
+            return { success: true, message: "请在支付宝中完成支付" };
+        }
+        // #ifdef APP-PLUS
+        return new Promise((resolve) => {
+            uni.requestPayment({
+                provider: "alipay",
+                orderInfo: paymentData.orderString || paymentData.metadata?.orderString,
+                success: () => resolve({ success: true, orderCode: paymentData.orderCode }),
+                fail: (err: any) => resolve({ success: false, message: err.errMsg }),
+            });
+        });
+        // #endif
+        return { success: false, message: "支付宝支付参数缺失" };
+    }
+
+    if (method === "cod" || method === "cash-on-delivery") {
+        return { success: true, message: "货到付款，请在收货时支付" };
+    }
+
+    if (method === "aggregate-pay") {
+        return { success: true, message: "已扫码聚合收款码，请确认到账后发货" };
+    }
+
+    if (method === "balance-pay") {
+        return { success: true, message: "余额支付成功" };
+    }
+
+    return { success: false, message: "未知支付方式: " + method };
 }

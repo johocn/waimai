@@ -43,10 +43,10 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { addItemToOrder } from '../../api/mutations/cart';
 import { capacityCheck, fetchErrandVariant, setErrandInfo } from '../../api/mutations/campus';
-import { getEligibleShippingMethods, getOrderByCode } from '../../api/queries/order';
+import { getEligibleShippingMethods, getOrderByCode, getPaymentMethodsForChannel } from '../../api/queries/order';
 import { getEligiblePaymentMethods } from '../../api/queries/user';
 import { addPaymentToOrder, setOrderShippingMethod, transitionOrderToState, cancelPayment } from '../../api/mutations/checkout';
-import { handlePayment, type PaymentMethod } from '../../composables/usePayment';
+import { handlePayment, isWechatpayMethod, filterWechatMethodsForRuntime, type PaymentMethod } from '../../composables/usePayment';
 import { theme, initTheme } from '../../utils/theme';
 import { buildErrandPayload, ERRAND_KINDS, parseRelayPrefill, TIP_STEPS } from '../../utils/errand';
 import { useLocaleStore } from '../../stores/locale';
@@ -113,22 +113,22 @@ async function submit() {
         const campusMethod = all.find((m: any) => m.code?.startsWith('campus-errand'));
         if (campusMethod) await setOrderShippingMethod([campusMethod.id]);
         await transitionOrderToState('ArrangingPayment');
-        // 支付：与 checkout.vue submitOrder/payCurrentOrder 同款
-        const pmRes: any = await getEligiblePaymentMethods();
-        const pms: any[] = (pmRes?.eligiblePaymentMethods ?? []).filter((p: any) => p.isEligible);
-        // 小程序优先 wechatpay；H5（yourbao 站专属）必须用本站公众号 JSAPI PM
-        //（wechatpay 为小程序专用，wechatpay-youshop-jsapi 为他站公众号）
-        // #ifdef H5
-        const method = pms.find((p: any) => p.code === 'wechatpay-yourbao-h5')?.code
-            || pms.find((p: any) => p.code.includes('wechatpay') && p.code !== 'wechatpay' && p.code !== 'wechatpay-youshop-jsapi')?.code
+        // 支付：与 checkout.vue submitOrder/payCurrentOrder 同款（租户支付档案控制 + 微信兜底链）
+        const [pmRes, channelPayRes]: any = await Promise.all([
+            getEligiblePaymentMethods(),
+            getPaymentMethodsForChannel().catch(() => null),
+        ]);
+        let pms: any[] = (pmRes?.eligiblePaymentMethods ?? []).filter((p: any) => p.isEligible);
+        const allowedPayCodes = new Set((channelPayRes?.resolvePaymentMethodsForChannel || []).map((m: any) => m.code));
+        if (allowedPayCodes.size > 0) pms = pms.filter((p: any) => allowedPayCodes.has(p.code));
+        pms = filterWechatMethodsForRuntime(pms);
+        const method = pms.find((p: any) => isWechatpayMethod(p.code))?.code
+            || pms.find((p: any) => p.code === 'cash-on-delivery')?.code
+            || pms.find((p: any) => p.code === 'balance-pay')?.code
             || pms[0]?.code;
-        // #endif
-        // #ifndef H5
-        const method = pms.find((p: any) => p.code === 'wechatpay')?.code || pms[0]?.code;
-        // #endif
         if (!method) throw new Error(locale.t('errandCreate.noPaymentMethod'));
         const metadata: Record<string, any> = {};
-        if (method === 'wechatpay') {
+        if (isWechatpayMethod(method)) {
             const openid = uni.getStorageSync('auth_openid');
             if (openid) metadata.openid = openid;
         }
@@ -138,12 +138,25 @@ async function submit() {
         if (po?.errorCode) throw new Error(po.message || locale.t('errandCreate.payFail'));
         const lastPayment = po?.payments?.[po.payments.length - 1];
         const pub = lastPayment?.metadata?.public || lastPayment?.metadata || {};
-        // JSAPI：PaymentAuthorized ≠ 已支付，须调起收银台由微信回调结算，不能提前跳 success
-        if (po?.state === 'PaymentAuthorized' && pub.payType === 'jsapi') {
+        // 余额支付即时结算：必须真正 PaymentSettled 才算成功
+        if (method === 'balance-pay') {
+            if (po?.state === 'PaymentSettled') {
+                uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(po.code)}&status=success` });
+                return;
+            }
+            const declined = lastPayment?.state === 'Declined';
+            throw new Error(declined ? (lastPayment.errorMessage || locale.t('checkout.balanceInsufficientPay')) : locale.t('checkout.balancePayIncomplete'));
+        }
+        // 微信支付（小程序/公众号 JSAPI/H5 跳转）：PaymentAuthorized ≠ 已支付，须调起收银台由微信回调结算，不能提前跳 success
+        if (po?.state === 'PaymentAuthorized' && isWechatpayMethod(method)) {
             const result = await handlePayment(method as PaymentMethod, { ...lastPayment, orderCode: po?.code, orderState: po?.state });
             if (!result.success) {
                 try { await cancelPayment(lastPayment.id); } catch (e) { console.warn('[errand] cancelPayment failed', e); }
                 uni.showToast({ title: result.message || locale.t('errandCreate.payIncomplete'), icon: 'none' });
+                return;
+            }
+            if (pub.payType === 'h5' || pub.payType === 'dev-h5') {
+                uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(po.code)}&status=pending` });
                 return;
             }
             // 轻量轮询回调结果（2 次 × 1.5s）：未确认 → pending 页提示等待，不伪装成功

@@ -281,11 +281,15 @@
       <text class="section__title">{{ $t('checkout.payTitle') }}</text>
       <view v-for="pm in paymentMethods" :key="pm.id"
         class="radio-item" :class="{ active: selectedPayment === pm.code }"
-        @click="selectedPayment = pm.code">
+        @click="selectPayment(pm)">
         <view class="radio-item__left">
           <text class="radio-item__icon">{{ getPaymentIcon(pm.code) }}</text>
           <text>{{ getPaymentName(pm) }}</text>
         </view>
+        <text v-if="pm.code === 'balance-pay'" class="radio-item__balance">{{ $t('checkout.balanceLabel', { n: balanceYuan }) }}</text>
+      </view>
+      <view v-if="selectedPayment === 'balance-pay' && balanceInsufficient" class="balance-warn">
+        <text class="balance-warn__text">{{ $t('checkout.balanceInsufficient').replace('{d}', deficitYuan) }}</text>
       </view>
     </view>
 
@@ -456,7 +460,7 @@
       </view>
     </view>
 
-    <button class="checkout-page__submit" :disabled="submitting" @click="submitOrder">
+    <button class="checkout-page__submit" :disabled="submitting || (selectedPayment === 'balance-pay' && balanceInsufficient)" @click="submitOrder">
       {{ submitting ? $t('checkout.processing') : $t('checkout.submitOrder') }}
     </button>
 
@@ -553,13 +557,14 @@ import LocationPicker from '../../components/LocationPicker.vue';
 import type { PickupLocation } from '../../types/pickup';
 import { useCartStore } from '../../stores/cart';
 import { useUIStore } from '../../stores/ui';
-import { getActiveOrder, getEligibleShippingMethods, getOrderByCode } from '../../api/queries/order';
+import { getActiveOrder, getEligibleShippingMethods, getOrderByCode, getPaymentMethodsForChannel } from '../../api/queries/order';
 import { getActiveCustomer, getEligiblePaymentMethods } from '../../api/queries/user';
+import { getMyBalance } from '../../api/queries/wallet';
 import { getPickupLocations } from '../../api/queries/pickup';
 import { setOrderShippingAddress, setOrderShippingMethod, transitionOrderToState, addPaymentToOrder, setOrderPickupLocation, setOrderCustomFields, switchOrderPaymentMethod } from '../../api/mutations/checkout';
 import { setDeliveryTarget, fetchZones, fetchBuildings, fetchSlots, fetchSchools } from '../../api/mutations/campus';
 import { createCustomerAddress, updateCustomerAddress, deleteCustomerAddress } from '../../api/mutations/address';
-import { handlePayment, type PaymentMethod } from '../../composables/usePayment';
+import { handlePayment, isWechatpayMethod, filterWechatMethodsForRuntime, type PaymentMethod } from '../../composables/usePayment';
 import { resumePay } from '../../utils/resume-pay';
 import { clearPendingPay, readPendingPay, rememberPendingPay, reopenAuthorizedPay } from '../../utils/reopen-pay';
 import { useTenantStore } from '../../stores/tenant';
@@ -610,6 +615,7 @@ const shippingMethods = ref<any[]>([]);
 const paymentMethods = ref<any[]>([]);
 const selectedShipping = ref('');
 const selectedPayment = ref('');
+const balance = ref(0);
 const submitting = ref(false);
 const orderNote = ref(''); // 整单备注（给商家留言，≤200 字）
 
@@ -1568,6 +1574,21 @@ const payableFen = computed(() => {
         + Math.max(0, packingFeeFen.value - packedFeeFromOrder.value)
         + Math.max(0, addonFeeFen.value - packedAddonFeeFromOrder.value);
 });
+// ===== 余额支付（租户支付档案开通 balance-pay 时才展示） =====
+const balanceYuan = computed(() => (balance.value / 100).toFixed(2));
+const balanceInsufficient = computed(() => selectedPayment.value === 'balance-pay' && payableFen.value > balance.value);
+const deficitYuan = computed(() => (balanceInsufficient.value ? (payableFen.value - balance.value) / 100 : 0).toFixed(2));
+async function loadBalance() {
+    try {
+        const res: any = await getMyBalance();
+        balance.value = Number(res?.myBalanceWithFrozen?.balance || 0);
+    } catch { balance.value = 0; }
+}
+function selectPayment(pm: any) {
+    selectedPayment.value = pm.code;
+    // 余额可能刚在充值页变化：选中余额支付时刷新一次
+    if (pm.code === 'balance-pay') void loadBalance();
+}
 // 起送价硬拦截：未达标禁止提交（后端 campusMinOrderProcess 兜底同口径）
 const belowMinOrder = computed(() => activeTab.value === 'campus' && minOrderFen.value != null && goodsFen.value < minOrderFen.value);
 const minOrderGapYuan = computed(() => (minOrderFen.value == null ? '0' : yuan(minOrderFen.value - goodsFen.value)));
@@ -2179,29 +2200,32 @@ onMounted(async () => {
             return;
         }
 
-        const [shipRes, payRes]: any = await Promise.all([getEligibleShippingMethods(), getEligiblePaymentMethods()]);
+        const [shipRes, payRes, channelPayRes]: any = await Promise.all([
+            getEligibleShippingMethods(),
+            getEligiblePaymentMethods(),
+            getPaymentMethodsForChannel().catch(() => null),
+        ]);
         shippingMethods.value = shipRes.eligibleShippingMethods || [];
 
-        // 外卖只支持两种支付方式：微信支付（兜底）+ 货到付款。
-        // 后台配置的其它支付方式（余额/支付宝/多套微信档案）不再全量展示；
-        // 未配置支付档案的方法 isEligible=false，已在上一步过滤掉。
-        const payList = (payRes.eligiblePaymentMethods || []).filter((p: any) => p.isEligible);
-        const codMethod = payList.find((p: any) => String(p.code) === 'cash-on-delivery') || null;
-        // 微信兜底：外卖统一走「公众号 JSAPI」档案（wechatpay-jsapi），不再使用 H5 支付产品；
-        // 小程序端走 wechatpay(-mp)。其余档案与其它支付方式一律不展示。
-        // #ifdef H5
-        const wxMethods = payList.filter((p: any) => String(p.code).startsWith('wechatpay'));
-        const wxPreferred = wxMethods.find((p: any) => ['wechatpay-jsapi', 'wechatpay'].includes(String(p.code))) || null;
-        // #endif
-        // #ifndef H5
-        const wxMethods = payList.filter((p: any) => /^wechatpay(-mp)?$/.test(String(p.code)));
-        const wxPreferred = wxMethods[0] || null;
-        // #endif
-        paymentMethods.value = [wxPreferred, codMethod].filter(Boolean) as any[];
-        if (paymentMethods.value.length > 0) {
-            // 默认优先微信（兜底主通道），未配置微信档案时退回货到付款
-            selectedPayment.value = (wxPreferred || codMethod).code;
+        // 支付方式按租户支付档案控制：租户默认档案优先，未配置时用全局微信支付兜底档案；
+        // 档案未开通货到付款/余额支付时不展示（默认只开通微信支付）。
+        let payList = (payRes.eligiblePaymentMethods || []).filter((p: any) => p.isEligible);
+        const allowedPayCodes = new Set((channelPayRes?.resolvePaymentMethodsForChannel || []).map((m: any) => m.code));
+        if (allowedPayCodes.size > 0) {
+            payList = payList.filter((p: any) => allowedPayCodes.has(p.code));
         }
+        // 微信兜底链：小程序 wechatpay-mp → 公众号 wechatpay-jsapi → H5 wechatpay-h5，按运行环境取首个可用
+        payList = filterWechatMethodsForRuntime(payList);
+        const wxPreferred = payList.find((p: any) => isWechatpayMethod(String(p.code))) || null;
+        const codMethod = payList.find((p: any) => ['cash-on-delivery', 'cod'].includes(String(p.code))) || null;
+        const balanceMethod = payList.find((p: any) => String(p.code) === 'balance-pay') || null;
+        paymentMethods.value = [wxPreferred, codMethod, balanceMethod].filter(Boolean) as any[];
+        if (paymentMethods.value.length > 0) {
+            // 默认优先微信（兜底主通道），未配置微信档案时退回货到付款/余额支付
+            selectedPayment.value = (wxPreferred || codMethod || balanceMethod).code;
+        }
+        // 档案开通余额支付时加载余额（展示与不足校验）
+        if (balanceMethod) void loadBalance();
         // 默认选中第一个 Tab（校园配送恒置首）
         if (shippingTabs.value.length > 0) {
             await switchTab(shippingTabs.value[0].key);
@@ -2400,15 +2424,25 @@ async function payCurrentOrder(method: string): Promise<{ code: string; status: 
     // 从最新一笔 payment 取 metadata（后端在 payment.metadata.public 中返回支付参数）
     const lastPayment = order?.payments?.[order.payments.length - 1];
     const pub = lastPayment?.metadata?.public || lastPayment?.metadata || {};
-    // JSAPI（小程序 wx.requestPayment / 公众号 WeixinJSBridge）：PaymentAuthorized ≠ 已支付，
+    // 余额支付即时结算：必须真正 PaymentSettled 才算成功（无第三方回调，不得误判成功）
+    if (platformMethod === 'balance-pay') {
+        if (order?.state === 'PaymentSettled') return { code: order.code, status: 'success' };
+        const declined = lastPayment?.state === 'Declined';
+        throw new Error(declined ? (lastPayment.errorMessage || locale.t('checkout.balanceInsufficientPay')) : locale.t('checkout.balancePayIncomplete'));
+    }
+    // 微信支付（小程序 wx.requestPayment / 公众号 WeixinJSBridge / H5 跳转）：PaymentAuthorized ≠ 已支付，
     // 须前端调起收银台，用户支付完成后微信异步回调才结算——绝不能在此提前跳 success
-    if (order?.state === 'PaymentAuthorized' && pub.payType === 'jsapi') {
+    if (platformMethod === 'wechatpay' && order?.state === 'PaymentAuthorized') {
         const result = await handlePayment(platformMethod, {
             ...lastPayment,
             orderCode: order?.code,
             orderState: order?.state,
         });
         if (result.success) {
+            // H5 跳转支付：已离开页面无法在本页轮询，交给结果页继续查
+            if (pub.payType === 'h5' || pub.payType === 'dev-h5') {
+                return { code: order.code, status: 'pending' };
+            }
             const settled = await pollOrderSettled(order.code);
             if (settled) return { code: order.code, status: 'success' };
             // 轮询超时不能停在“确认中”：再查一次真实订单状态，按真实状态归类
@@ -2437,6 +2471,11 @@ async function payCurrentOrder(method: string): Promise<{ code: string; status: 
 
 async function submitOrder() {
     if (submitting.value) return;
+    // 余额支付：余额不足直接拦截（后端余额 handler 同样会拒单兜底）
+    if (selectedPayment.value === 'balance-pay' && balanceInsufficient.value) {
+        ui.showToast(locale.t('checkout.balanceInsufficient').replace('{d}', deficitYuan.value));
+        return;
+    }
     // 最后一道前端闸门：未登录不允许提交订单（后端 campusSetDeliveryTarget 同样拒绝游客）
     if (!authStore.isLoggedIn) {
         uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(selfPageUrl()) });
@@ -2529,7 +2568,10 @@ async function submitOrder() {
                     uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(nextOrder.code || pending.code)}&status=success&token=${encodeURIComponent(pendingToken)}` });
                     return;
                 }
-                throw new Error(locale.t('checkout.payIncomplete'));
+                const lastP = (nextOrder?.payments || [])[(nextOrder?.payments || []).length - 1];
+                throw new Error(lastP?.state === 'Declined'
+                    ? (lastP.errorMessage || locale.t('checkout.payIncomplete'))
+                    : locale.t('checkout.payIncomplete'));
             }
             const res = await reopenAuthorizedPay({ id: pending.id, code: pending.code, channelToken: pendingToken });
             if (res.status === 'success' || res.status === 'pending') {
@@ -2571,7 +2613,10 @@ async function submitOrder() {
                     uni.redirectTo({ url: `/pkg-order/pages/pay-result?code=${encodeURIComponent(orderCode)}&status=success&token=${encodeURIComponent(pendingToken)}` });
                     return;
                 }
-                throw new Error(locale.t('checkout.payIncomplete'));
+                const lastP = (nextOrder?.payments || [])[(nextOrder?.payments || []).length - 1];
+                throw new Error(lastP?.state === 'Declined'
+                    ? (lastP.errorMessage || locale.t('checkout.payIncomplete'))
+                    : locale.t('checkout.payIncomplete'));
             }
             const res = await reopenAuthorizedPay({
                 id: orderId,
@@ -2783,6 +2828,7 @@ onLoad((q: any) => {
 .pickup-card { border: 1rpx solid $border-color; border-radius: $radius-md; padding: 20rpx; &__name { font-size: 28rpx; font-weight: 600; display: block; } &__addr { display: block; font-size: 24rpx; color: $text-color-secondary; margin-top: 8rpx; } &__meta { display: flex; gap: 16rpx; margin-top: 8rpx; } &__hours, &__dist { font-size: 22rpx; color: $text-color-placeholder; } &__change { display: block; text-align: right; font-size: 24rpx; color: $brand-color; margin-top: 8rpx; } }
 .pickup-empty { text-align: center; padding: 30rpx 0; color: $text-color-secondary; font-size: 26rpx; &__loading { color: $text-color-placeholder; } &__hint { display: block; font-size: 22rpx; color: $text-color-placeholder; margin-top: 8rpx; } &__btn { margin-top: 16rpx; } &__btn--primary { background: $brand-color; color: #fff; } }
 .radio-item { display: flex; justify-content: space-between; align-items: center; padding: 20rpx; border: 1rpx solid $border-color; border-radius: $radius-md; margin-bottom: 16rpx; font-size: 26rpx; &.active { border-color: $brand-color; background: $brand-color-light; } &__left { display: flex; align-items: center; gap: 12rpx; } &__icon { font-size: 32rpx; } &__balance { font-size: 24rpx; color: $text-color-secondary; } }
+.balance-warn { margin-top: 4rpx; padding: 16rpx 20rpx; border-radius: $radius-sm; background: #fff2f0; &__text { font-size: 24rpx; color: #cf1322; } }
 .checkout-page__summary { background: $surface; border-radius: $radius-md; padding: 24rpx; margin-bottom: 20rpx; }
 .summary-row { display: flex; justify-content: space-between; padding: 8rpx 0; font-size: 26rpx; color: $text-color-secondary; &--total { border-top: 1rpx solid $border-color; margin-top: 8rpx; padding-top: 16rpx; color: $text-color; font-size: 28rpx; } }
 .note-card { background: #fff; border-radius: 16rpx; padding: 20rpx 24rpx; margin-top: 20rpx;

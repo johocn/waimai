@@ -96,14 +96,17 @@ export async function reopenAuthorizedPay(order: {
         const payments: any[] = (cur.payments ?? []).filter((p: any) => p.state === 'Authorized');
         const payment = payments[payments.length - 1];
         const pub = payment?.metadata?.public || payment?.metadata || {};
-        // 只有 JSAPI 的签名参数能直接重开；其它方式（H5 跳转）只能让用户重新下单
-        if (!payment?.id || pub.payType !== 'jsapi') return { status: 'fail', message: '', code: cur.code };
+        // JSAPI 复用签名参数重开收银台；H5 跳转复用 payUrl 重新跳转；其它方式只能让用户重新下单
+        const isJsapi = pub.payType === 'jsapi';
+        const isH5 = (pub.payType === 'h5' || pub.payType === 'dev-h5') && !!(payment?.h5Url || pub.h5Url || pub.payUrl || payment?.payUrl);
+        if (!payment?.id || (!isJsapi && !isH5)) return { status: 'fail', message: '', code: cur.code };
         const r = await handlePayment('wechatpay', {
             ...payment,
             orderCode: cur.code,
             orderState: cur.state,
         });
         if (!r.success) return { status: 'fail', message: r.message, code: cur.code };
+        if (!isJsapi) return { status: 'pending', code: cur.code };
         for (let i = 0; i < 2; i++) {
             await new Promise(resolve => setTimeout(resolve, 1500));
             try {

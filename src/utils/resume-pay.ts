@@ -1,7 +1,7 @@
 import { getChannelClient } from '../api/client';
 import { ORDER_FRAGMENT } from '../api/fragments';
 import { setActiveOrder } from '../api/mutations/checkout';
-import { handlePayment, type PaymentMethod } from '../composables/usePayment';
+import { handlePayment, isWechatpayMethod, filterWechatMethodsForRuntime, type PaymentMethod } from '../composables/usePayment';
 import { reopenAuthorizedPay } from './reopen-pay';
 
 /** 待付款订单续付结果：blocked=当前购物车有未结算商品，已拦截 */
@@ -82,23 +82,29 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
             return { status: 'fail', message: '', code };
         }
 
-        // 3. 选支付方式：H5 优先本站公众号 JSAPI 方式，其次小程序 wechatpay，最后取第一个可用
-        const pmRes: any = await client.request('query { eligiblePaymentMethods { id name code isEligible eligibilityMessage } }');
+        // 3. 选支付方式：租户支付档案优先（未配置用全局微信兜底），微信按端兜底链取首个可用
+        const [pmRes, channelPayRes]: any = await Promise.all([
+            client.request('query { eligiblePaymentMethods { id name code isEligible eligibilityMessage } }'),
+            client.request('query { resolvePaymentMethodsForChannel { id code name } }').catch(() => null),
+        ]);
         const methods: PayMethodInfo[] = pmRes?.eligiblePaymentMethods ?? [];
-        const eligible = methods.filter((m) => m.isEligible);
-        // 微信兜底统一走公众号 JSAPI 档案（不再用 H5 支付产品）；没有微信档案才退回货到付款
-        const wxMethods = eligible.filter((m) => String(m.code).startsWith('wechatpay'));
+        let eligible = methods.filter((m) => m.isEligible);
+        const allowedPayCodes = new Set((channelPayRes?.resolvePaymentMethodsForChannel || []).map((m: any) => m.code));
+        if (allowedPayCodes.size > 0) eligible = eligible.filter((m) => allowedPayCodes.has(m.code));
+        eligible = filterWechatMethodsForRuntime(eligible);
         const preferred = String(order.method || '');
         const method = (preferred ? eligible.find((m) => m.code === preferred) : undefined)
-            || wxMethods.find((m) => m.code === 'wechatpay-jsapi') || wxMethods.find((m) => m.code === 'wechatpay')
-            || eligible.find((m) => m.code === 'cash-on-delivery');
+            || eligible.find((m) => isWechatpayMethod(m.code))
+            || eligible.find((m) => m.code === 'cash-on-delivery')
+            || eligible.find((m) => m.code === 'balance-pay')
+            || eligible[0];
         if (!method) return { status: 'fail', message: '', code };
         // 平台适配层只认 wechatpay 等基础 code（渠道专属 PM 如 wechatpay-jsapi 需归一）
-        const handlerMethod = (method.code.startsWith('wechatpay') ? 'wechatpay' : method.code) as PaymentMethod;
+        const handlerMethod = (isWechatpayMethod(method.code) ? 'wechatpay' : method.code) as PaymentMethod;
 
         // 4. 提交支付（wechatpay JSAPI 需 openid：公众号网页授权登录已写入客户档案）
         const metadata: Record<string, any> = {};
-        if (method.code.startsWith('wechatpay')) {
+        if (isWechatpayMethod(method.code)) {
             let openid = uni.getStorageSync('auth_openid');
             if (!openid) {
                 try {
@@ -118,8 +124,16 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
         const lastPayment = payments[payments.length - 1];
         const pub = lastPayment?.metadata?.public || lastPayment?.metadata || {};
 
-        // 5. JSAPI：PaymentAuthorized ≠ 已支付，须拉起收银台，结算靠微信异步回调
-        if (paid?.state === 'PaymentAuthorized' && pub.payType === 'jsapi') {
+        // 余额支付即时结算：必须真正 PaymentSettled 才算成功（无第三方回调）
+        if (handlerMethod === 'balance-pay') {
+            if (paid?.state === 'PaymentSettled') return { status: 'success', code: paid?.code ?? code };
+            const declined = lastPayment?.state === 'Declined';
+            return { status: 'fail', message: declined ? (lastPayment?.errorMessage || '') : '', code };
+        }
+
+        // 5. 微信支付（小程序 wx.requestPayment / 公众号 WeixinJSBridge / H5 跳转）：PaymentAuthorized ≠ 已支付，
+        // 须拉起收银台，结算靠微信异步回调
+        if (paid?.state === 'PaymentAuthorized' && isWechatpayMethod(method.code)) {
             const result = await handlePayment(handlerMethod, {
                 ...lastPayment,
                 orderCode: paid?.code ?? code,
@@ -130,13 +144,17 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
                 try { await client.request(`mutation CancelPay($id: ID!) { cancelPayment(id: $id) { ... on Payment { id state } ... on ErrorResult { errorCode message } } }`, { id: lastPayment?.id }); } catch (e) { console.warn('[resume-pay] cancelPayment failed', e); }
                 return { status: 'fail', message: result.message, code };
             }
+            // H5 跳转支付：已离开页面，交给结果页继续查
+            if (pub.payType === 'h5' || pub.payType === 'dev-h5') {
+                return { status: 'pending', code: paid?.code ?? code };
+            }
             const settled = await pollOrderSettled(client, paid?.code ?? code);
             return { status: settled ? 'success' : 'pending', code: paid?.code ?? code };
         }
         if (paid?.state === 'PaymentSettled' || paid?.state === 'PaymentAuthorized') {
             return { status: 'success', code: paid?.code ?? code };
         }
-        // 其他方式（H5 跳转 / 货到付款 / 余额）：交给平台适配层，成功即视为已发起
+        // 其他方式（货到付款等）：交给平台适配层，成功即视为已发起
         const r = await handlePayment(handlerMethod, {
             ...lastPayment,
             orderCode: paid?.code ?? code,

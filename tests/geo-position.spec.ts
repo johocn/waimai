@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findNearestByPosition, getCurrentPosition } from '../src/utils/geo';
+import { findNearestByPosition, getCurrentPosition, getCurrentPositionDetailed } from '../src/utils/geo';
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -36,5 +36,29 @@ describe('getCurrentPosition（并发共享定位）', () => {
         expect(getLocation).toHaveBeenCalledTimes(1);
         expect(a).toEqual({ lat: 43.86, lng: 125.32, accuracy: 3000 });
         expect(b).toEqual(a);
+    });
+
+    it('定位权限被拒时返回 denied 原因，供首页引导手动选择或去授权', async () => {
+        vi.stubGlobal('uni', {
+            getLocation: vi.fn((opts: any) => opts.fail({ errMsg: 'getLocation:fail auth deny' })),
+            getStorageSync: vi.fn(() => null),
+            setStorageSync: vi.fn(),
+            removeStorageSync: vi.fn(),
+        });
+        const res = await getCurrentPositionDetailed(true);
+        expect(res.point).toBeNull();
+        expect(res.reason).toBe('denied');
+    });
+
+    it('定位成功时 reason 为空', async () => {
+        vi.stubGlobal('uni', {
+            getLocation: vi.fn((opts: any) => opts.success({ latitude: 43.86, longitude: 125.32, accuracy: 80 })),
+            getStorageSync: vi.fn(() => null),
+            setStorageSync: vi.fn(),
+            removeStorageSync: vi.fn(),
+        });
+        const res = await getCurrentPositionDetailed(true);
+        expect(res.reason).toBeNull();
+        expect(res.point).toEqual({ lat: 43.86, lng: 125.32, accuracy: 80 });
     });
 });

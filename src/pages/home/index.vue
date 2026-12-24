@@ -474,6 +474,11 @@
                     <text class="fs-title">{{ $t('home.targetTitle') }}</text>
                     <text class="fs-close" @tap="targetOpen = false">✕</text>
                 </view>
+                <!-- 重新定位：按当前位置跨分区选最近楼栋；权限被拒时引导手动选择或去授权 -->
+                <view class="target-locate" :class="{ busy: locating }" @tap="relocateTarget">
+                    <text class="target-locate__ico">🎯</text>
+                    <text class="target-locate__txt">{{ locating ? $t('home.locating') : $t('home.relocateBtn') }}</text>
+                </view>
                 <view v-if="targetLoading" class="sp-tip">{{ $t('home.searchLoading') }}</view>
                 <template v-else>
                     <view class="fs-group" v-if="targetZones.length">
@@ -511,7 +516,8 @@ import { getPublishedContent, type ContentItemPublic } from '../../api/queries/o
 import { normalizeAppPath } from '../../utils/route-link';
 import { readSearchHistory, pushSearchHistory, clearSearchHistory, buildHotWords, matchesProduct, similarKeywords, fallbackCategories, cleanKeyword } from '../../utils/search';
 import { filterStores, applyStoreFilters, sortStores, type StoreSort, type StoreFilterOptions } from '../../utils/store-filter';
-import { getCurrentPosition, distanceMeters, findNearestByPosition } from '../../utils/geo';
+import { getCurrentPosition, getCurrentPositionDetailed, distanceMeters, findNearestByPosition, type GeoLocateFailureReason, type GeoPoint } from '../../utils/geo';
+import { isH5Runtime, uniApi } from '../../modules/nav/platform';
 import { getActiveOrder } from '../../api/queries/order';
 import { useTenantStore } from '../../stores/tenant';
 import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
@@ -846,11 +852,14 @@ function readLocalJSON(key: string): any {
 const deliveryTarget = ref<DeliveryTargetLocal | null>(readLocalJSON('delivery_target'));
 const targetOpen = ref(false);
 const targetLoading = ref(false);
+const locating = ref(false);
 const targetZones = ref<any[]>([]);
 const targetBuildings = ref<any[]>([]);
 const targetZoneId = ref('');
 const targetBuildingId = ref('');
 let targetOptionsCache: { zones: any[]; buildings: any[] } = { zones: [], buildings: [] };
+/** 店铺列表（含 channelToken）是否已加载：onShow 可能早于 load 完成，未就绪时不能用空 token 查默认渠道校园数据 */
+let storesReady = false;
 
 /** 首页校区/楼栋所属渠道：优先本地目标记录 → 上次进入的店铺 → 当前租户 → 首个营业店铺 */
 function resolveCampusChannelToken(): string {
@@ -866,6 +875,22 @@ function resolveCampusChannelToken(): string {
         if (isShopChannelToken(t)) return t;
     }
     return '';
+}
+
+/** 取校园渠道 token：未就绪/为空时先补拉店铺列表（禁止空 token 回落到默认渠道） */
+async function ensureCampusChannelToken(): Promise<string> {
+    const current = resolveCampusChannelToken();
+    if (current) return current;
+    try {
+        const list = await fetchStoreList();
+        if (list.length) {
+            stores.value = list.map((s: any) => ({ ...s, name: storeDisplayName(s.name), distanceM: null }));
+            storesReady = true;
+        }
+    } catch {
+        /* 拉不到店铺时由调用方按失败处理，不查默认渠道 */
+    }
+    return resolveCampusChannelToken();
 }
 
 function persistTargetOptions(zones: any[], buildings: any[]) {
@@ -891,8 +916,8 @@ async function openTargetSheet() {
     }
     targetLoading.value = true;
     try {
-        const token = resolveCampusChannelToken();
-        targetZones.value = await fetchZones(token || undefined);
+        const token = await ensureCampusChannelToken();
+        targetZones.value = token ? await fetchZones(token) : [];
         await pickTargetZone(deliveryTarget.value?.zoneId || targetZones.value[0]?.id);
     } catch {
         targetZones.value = [];
@@ -909,8 +934,8 @@ async function pickTargetZone(zoneId: string | number) {
         targetBuildings.value = local;
     } else {
         try {
-            const token = resolveCampusChannelToken();
-            targetBuildings.value = await fetchBuildings(String(zoneId), token || undefined);
+            const token = await ensureCampusChannelToken();
+            targetBuildings.value = token ? await fetchBuildings(String(zoneId), token) : [];
         } catch {
             targetBuildings.value = [];
         }
@@ -944,6 +969,44 @@ function saveTarget() {
 
 let autoPickRunning = false;
 
+/** 按已取得的定位坐标跨分区就近选楼栋并写入本地偏好；force=true 时覆盖手动选择 */
+async function applyNearestTarget(pos: GeoPoint, force = false): Promise<DeliveryTargetLocal | null> {
+    if (!force && deliveryTarget.value?.manual) return null;
+    const token = await ensureCampusChannelToken();
+    // 没有店铺渠道 token 时不能退回默认渠道查校园数据（会查到默认渠道的测试校区/楼栋或空数据）
+    if (!token) return null;
+    const [zones, allBuildings] = await Promise.all([
+        fetchZones(token),
+        fetchBuildings(undefined, token),
+    ]);
+    if (!zones.length || !allBuildings.length) return null;
+    const nearest = findNearestByPosition(pos, allBuildings);
+    if (!nearest) return null;
+    const b: any = nearest.item;
+    const z = zones.find((x: any) => String(x.id) === String(b.zoneId));
+    if (!z) return null;
+    if (!force && deliveryTarget.value?.manual) return null;
+    persistTargetOptions(zones, allBuildings);
+    const cur: any = deliveryTarget.value;
+    const next: DeliveryTargetLocal = {
+        zoneId: String(z.id),
+        zoneName: z.name ?? '',
+        buildingId: String(b.id),
+        buildingName: b.name ?? '',
+        at: Date.now(),
+        auto: true,
+        channelToken: token || undefined,
+    };
+    const changed = !cur
+        || String(cur.zoneId) !== next.zoneId
+        || String(cur.buildingId) !== next.buildingId;
+    try { uni.setStorageSync('delivery_target', JSON.stringify(next)); } catch { /* 忽略 */ }
+    deliveryTarget.value = next;
+    // 目标变化才重拉店铺（load 内再次触发 autoPick 时会被 autoPickRunning 挡住）
+    if (changed || force) await replanForTarget();
+    return next;
+}
+
 /**
  * 首页左上角配送楼栋按当前定位就近选择（与结算页自动定位同口径）：
  * - 复用 getCurrentPosition（微信 JS-SDK → geolocation → 腾讯 IP 粗定位兜底，精度差但可用）；
@@ -951,46 +1014,127 @@ let autoPickRunning = false;
  * - 用户手动选过（manual=true）不覆盖；定位失败保持现状，不阻断首页。
  */
 async function autoPickNearestTarget() {
-    if (autoPickRunning) return;
+    if (autoPickRunning || locating.value || !storesReady) return;
     const cur: any = deliveryTarget.value;
     if (cur?.manual) return;
     autoPickRunning = true;
     try {
         const pos = await getCurrentPosition();
         if (!pos) return;
-        const token = resolveCampusChannelToken();
-        const [zones, allBuildings] = await Promise.all([
-            fetchZones(token || undefined),
-            fetchBuildings(undefined, token || undefined),
-        ]);
-        if (!zones.length || !allBuildings.length) return;
-        const nearest = findNearestByPosition(pos, allBuildings);
-        if (!nearest) return;
-        const b: any = nearest.item;
-        const z = zones.find((x: any) => String(x.id) === String(b.zoneId));
-        if (!z) return;
-        persistTargetOptions(zones, allBuildings);
-        const next: DeliveryTargetLocal = {
-            zoneId: String(z.id),
-            zoneName: z.name ?? '',
-            buildingId: String(b.id),
-            buildingName: b.name ?? '',
-            at: Date.now(),
-            auto: true,
-            channelToken: token || undefined,
-        };
-        const changed = !cur
-            || String(cur.zoneId) !== next.zoneId
-            || String(cur.buildingId) !== next.buildingId;
-        try { uni.setStorageSync('delivery_target', JSON.stringify(next)); } catch { /* 忽略 */ }
-        deliveryTarget.value = next;
-        // 目标变化才重拉店铺（load 内再次触发 autoPick 时会被 autoPickRunning 挡住）
-        if (changed) await replanForTarget();
+        await applyNearestTarget(pos);
     } catch {
         /* 定位/校区数据失败保持原目标 */
     } finally {
         autoPickRunning = false;
     }
+}
+
+/**
+ * 首页左上角「重新定位」：强制刷新定位后自动选最近楼栋。
+ * 定位权限被拒时不只提示失败，而是给出「手动选择楼栋」或「去授权」两条出路。
+ */
+async function relocateTarget() {
+    if (locating.value) return;
+    locating.value = true;
+    uni.showLoading({ title: locale.t('home.locating'), mask: true });
+    try {
+        const res = await getCurrentPositionDetailed(true);
+        if (!res.point) {
+            uni.hideLoading();
+            showLocateFailGuide(res.reason);
+            return;
+        }
+        const next = await applyNearestTarget(res.point, true);
+        if (!next) {
+            targetOpen.value = false;
+            uni.hideLoading();
+            uni.showToast({ title: locale.t('home.relocateNoTarget'), icon: 'none' });
+            return;
+        }
+        targetOpen.value = false;
+        uni.hideLoading();
+        const accuracy = Number(res.point.accuracy);
+        const low = Number.isFinite(accuracy) && accuracy > 1500;
+        const label = `${next.zoneName} · ${next.buildingName}`;
+        uni.showToast({
+            title: locale.t(low ? 'home.relocateLowAccuracy' : 'home.relocateDone').replace('{s}', label),
+            icon: 'none',
+            duration: low ? 3000 : 1800,
+        });
+    } catch {
+        uni.hideLoading();
+        showLocateFailGuide('unavailable');
+    } finally {
+        uni.hideLoading();
+        locating.value = false;
+    }
+}
+
+/** 定位失败引导：主操作手动选楼栋；权限被拒时另一入口去授权（H5 展示开启步骤，小程序跳设置页） */
+function showLocateFailGuide(reason: GeoLocateFailureReason | null) {
+    const denied = reason === 'denied';
+    // 先关闭楼栋弹层：它的遮罩 z-index(1000) 高于 uni.showModal(999)，不关闭会挡住弹窗按钮
+    targetOpen.value = false;
+    uni.showModal({
+        title: locale.t(denied ? 'home.locateDeniedTitle' : 'home.locateFailTitle'),
+        content: locale.t(denied ? 'home.locateDeniedContent' : 'home.locateFailContent'),
+        confirmText: locale.t('home.locateManualPick'),
+        cancelText: locale.t(denied ? 'home.locateGrant' : 'home.locateRetry'),
+        success: (r: any) => {
+            if (r?.confirm) {
+                void openTargetSheet();
+                return;
+            }
+            if (denied) guideLocationPermission();
+            else void relocateTarget();
+        },
+    });
+}
+
+/** 去授权：小程序/App 直接打开授权设置页（授权后自动重新定位）；H5 无法跳系统设置，展示分端开启步骤 */
+function guideLocationPermission() {
+    if (isH5Runtime()) {
+        showLocationPermissionHelp();
+        return;
+    }
+    const openSetting = uniApi('openSetting');
+    if (!openSetting) {
+        showLocationPermissionHelp();
+        return;
+    }
+    try {
+        openSetting({
+            success: (res: any) => {
+                if (res?.authSetting?.['scope.userLocation']) void relocateTarget();
+                else showLocationPermissionHelp();
+            },
+            fail: () => showLocationPermissionHelp(),
+        });
+    } catch {
+        showLocationPermissionHelp();
+    }
+}
+
+function showLocationPermissionHelp() {
+    let wechat = false;
+    try {
+        wechat = isH5Runtime() && /MicroMessenger/i.test(String((globalThis as any)?.navigator?.userAgent || ''));
+    } catch {
+        wechat = false;
+    }
+    const key = isH5Runtime()
+        ? (wechat ? 'home.locateHelpWechat' : 'home.locateHelpBrowser')
+        : 'home.locateHelpApp';
+    uni.showModal({
+        title: locale.t('home.locateHelpTitle'),
+        content: locale.t(key),
+        confirmText: locale.t('home.locateRetry'),
+        cancelText: locale.t('home.locateManualPick'),
+        success: (r: any) => {
+            if (r?.confirm) void relocateTarget();
+            else void openTargetSheet();
+        },
+    });
 }
 
 const tenantStore = useTenantStore();
@@ -1288,6 +1432,7 @@ async function load() {
     try {
         const list = await fetchStoreList();
         stores.value = list.map((s: any) => ({ ...s, name: storeDisplayName(s.name), distanceM: null }));
+        storesReady = true;
         void attachStoreDistances();
         void autoPickNearestTarget();
         // 远端商品收藏只存 id：用渠道商品列表回填名称/图/价（失败静默，不阻塞首页）
@@ -1624,4 +1769,8 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 /* 楼栋切换弹层（z-index 高于 tabbar 998） */
 .target-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 1000; display: flex; align-items: flex-end; }
 .target-sheet { width: 100%; max-height: 70vh; overflow-y: auto; background: var(--w-surface); border-radius: 28rpx 28rpx 0 0; padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom)); }
+.target-locate { display: flex; align-items: center; gap: 10rpx; margin: 12rpx 0 20rpx; padding: 18rpx 22rpx; border-radius: 16rpx; background: var(--w-brand-soft); color: var(--w-brand-text); }
+.target-locate.busy { opacity: .6; }
+.target-locate__ico { font-size: 28rpx; }
+.target-locate__txt { font-size: 26rpx; font-weight: 600; }
 </style>

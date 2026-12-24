@@ -39,42 +39,84 @@ function cachePosition(p: GeoPoint): void {
     }
 }
 
-/** 进行中的定位请求：首页/结算/骑手导航并发调用时共享同一次定位，避免重复弹授权与重复等待 */
-let inflight: Promise<GeoPoint | null> | null = null;
+export type GeoLocateFailureReason = 'denied' | 'timeout' | 'unavailable';
 
-/** 获取当前定位：优先缓存；微信内优先 JS-SDK（最可靠），再退浏览器定位；失败/拒绝/超时返回 null（调用方降级，不阻断页面） */
-export async function getCurrentPosition(force = false): Promise<GeoPoint | null> {
+export interface GeoLocateResult {
+    point: GeoPoint | null;
+    /** point 为 null 时的原因；denied 表示微信/浏览器/小程序定位权限被拒绝，页面应引导手动选择或去授权 */
+    reason: GeoLocateFailureReason | null;
+}
+
+function isDeniedLocateError(err: any): boolean {
+    const msg = String(err?.errMsg ?? err?.message ?? err ?? '');
+    return /auth\s*deny|authorize|permission|denied|拒绝|权限/i.test(msg);
+}
+
+/** 浏览器定位权限状态（仅 H5 有 Permissions API；不支持时按未知处理，不影响定位） */
+async function geolocationPermissionDenied(): Promise<boolean> {
+    // #ifdef H5
+    try {
+        const perms = (globalThis as any)?.navigator?.permissions;
+        if (perms?.query) {
+            const status: any = await Promise.race([
+                perms.query({ name: 'geolocation' }),
+                new Promise(resolve => setTimeout(() => resolve(null), 300)),
+            ]);
+            if (String(status?.state || '') === 'denied') return true;
+        }
+    } catch {
+        /* Safari/旧浏览器不支持 query 或拒绝 name 参数：忽略 */
+    }
+    // #endif
+    return false;
+}
+
+/** 进行中的定位请求：首页/结算/骑手导航并发调用时共享同一次定位，避免重复弹授权与重复等待 */
+let inflight: Promise<GeoLocateResult> | null = null;
+
+/**
+ * 获取当前定位并带失败原因：优先缓存；微信内优先 JS-SDK（最可靠），再退浏览器定位/uni-h5 腾讯 IP 粗定位兜底。
+ * 调用方可用 reason 区分「权限被拒」与「超时/不可用」，给出授权引导或手动选择楼栋。
+ */
+export async function getCurrentPositionDetailed(force = false): Promise<GeoLocateResult> {
     if (!force) {
         const cached = readCachedPosition();
-        if (cached) return cached;
+        if (cached) return { point: cached, reason: null };
     }
     if (inflight) return inflight;
-    const task = (async (): Promise<GeoPoint | null> => {
+    const task = (async (): Promise<GeoLocateResult> => {
+        let denied = false;
         // #ifdef H5
         try {
             // 微信浏览器的 navigator.geolocation 常被拒；JS-SDK getLocation 走公众号授权，成功率明显更高。
             // 签名请求/JS-SDK 初始化也可能挂起：超过 5s 就视为不可用，转浏览器定位，避免自动定位一直转圈。
-            const { getWxLocation } = await import('./wechat');
-            const wxPos = await Promise.race([
-                getWxLocation(),
-                new Promise<null>(resolve => setTimeout(() => resolve(null), 5000)),
+            const { getWxLocationDetailed } = await import('./wechat');
+            const wxRes = await Promise.race([
+                getWxLocationDetailed(),
+                new Promise<{ point: null; denied: boolean }>(resolve => setTimeout(() => resolve({ point: null, denied: false }), 5000)),
             ]);
-            if (wxPos) {
-                cachePosition(wxPos);
-                return wxPos;
+            if (wxRes.point) {
+                cachePosition(wxRes.point);
+                return { point: wxRes.point, reason: null };
             }
+            if (wxRes.denied) denied = true;
         } catch {
             /* 非微信/签名不可用：继续走浏览器定位 */
         }
         // #endif
-        return new Promise<GeoPoint | null>(resolve => {
+        let timedOut = false;
+        let deniedByUni = false;
+        const point = await new Promise<GeoPoint | null>(resolve => {
             let done = false;
             const finish = (p: GeoPoint | null) => {
                 if (done) return;
                 done = true;
                 resolve(p);
             };
-            const timer = setTimeout(() => finish(null), LOCATION_TIMEOUT_MS);
+            const timer = setTimeout(() => {
+                timedOut = true;
+                finish(null);
+            }, LOCATION_TIMEOUT_MS);
             uni.getLocation({
                 type: 'gcj02',
                 // 浏览器定位要 GPS 精度：默认粗定位会把详细地址带到几百米外的路口
@@ -87,18 +129,25 @@ export async function getCurrentPosition(force = false): Promise<GeoPoint | null
                     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish(null);
                     // 精度差也要用：微信/部分浏览器只能给到 IP 粗定位（甚至不带 accuracy），
                     // 直接丢弃会让「自动定位」整体失败；改为照常回填，由调用方根据 accuracy 提示核对。
-                    const point: GeoPoint = { lat, lng };
+                    const p: GeoPoint = { lat, lng };
                     const accuracy = Number(res?.accuracy);
-                    if (Number.isFinite(accuracy) && accuracy > 0) point.accuracy = accuracy;
-                    cachePosition(point);
-                    finish(point);
+                    if (Number.isFinite(accuracy) && accuracy > 0) p.accuracy = accuracy;
+                    cachePosition(p);
+                    finish(p);
                 },
-                fail: () => {
+                fail: (err: any) => {
                     clearTimeout(timer);
+                    if (isDeniedLocateError(err)) deniedByUni = true;
                     finish(null);
                 },
             } as any);
         });
+        if (point) return { point, reason: null };
+        if (denied || deniedByUni || await geolocationPermissionDenied()) {
+            return { point: null, reason: 'denied' };
+        }
+        if (timedOut) return { point: null, reason: 'timeout' };
+        return { point: null, reason: 'unavailable' };
     })();
     inflight = task;
     try {
@@ -106,6 +155,11 @@ export async function getCurrentPosition(force = false): Promise<GeoPoint | null
     } finally {
         if (inflight === task) inflight = null;
     }
+}
+
+/** 获取当前定位：失败/拒绝/超时返回 null（调用方降级，不阻断页面） */
+export async function getCurrentPosition(force = false): Promise<GeoPoint | null> {
+    return (await getCurrentPositionDetailed(force)).point;
 }
 
 /** 球面直线距离（米），校园短距离估算足够 */

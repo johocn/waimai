@@ -452,6 +452,7 @@
             <template v-else>
                 <view class="sec" v-if="shown.length">
                     <text class="sec-t">{{ secTitle }}</text>
+                    <text v-if="etaMinutes" class="sec-n sec-eta">{{ $t('home.etaMinutes').replace('{n}', String(etaMinutes)) }}</text>
                     <text class="sec-n">{{ $t('home.nearbyCount').replace('{n}', String(shown.length)) }}</text>
                 </view>
                 <EmptyState v-if="!shown.length && !searchNoResult && !(searchKeyword && (searching || searchProductHits.length || hotStores.length))" :text="emptyText" />
@@ -480,7 +481,7 @@
                                 </view>
                                 <view class="tags">
                                     <text class="tag tag-route">{{ routeText(s.routesEnabled) }}</text>
-                                    <text v-if="s.promoText" class="tag tag-promo">{{ s.promoText }}</text>
+                                    <text v-for="pt in promoTags(s)" :key="pt" class="tag tag-promo">{{ pt }}</text>
                                     <text v-if="!s.paused && storeStatusOf(s) === 'closed'" class="tag tag-watch" :class="{ on: watched(s) }" @tap.stop="toggleWatch(s)">
                                         {{ watched(s) ? $t('openWatch.watched') : '🔔 ' + $t('openWatch.watch') }}
                                     </text>
@@ -1347,6 +1348,14 @@ const shown = computed(() => sortStores(
     favorites.ids,
 ));
 const emptyText = computed(() => filterCount.value ? locale.t('home.filteredEmpty') : locale.t('home.emptySearch'));
+/** 预计送达：取当前列表营业中店铺的最短配送时长 */
+const etaMinutes = computed(() => {
+    const nums = shown.value
+        .filter((s: any) => !s.paused && s.openNow !== false && s.deliveryMinutes != null)
+        .map((s: any) => Number(s.deliveryMinutes))
+        .filter((n: number) => Number.isFinite(n) && n > 0);
+    return nums.length ? Math.min(...nums) : null;
+});
 /** 店铺营业状态：后端 openNow 为准（营业时间内且未暂停），缺失时按 businessHours 兜底 */
 function storeStatusOf(s: any): StoreOpenState {
     if (typeof s?.openNow === 'boolean') {
@@ -1457,6 +1466,12 @@ function tagIcon(t: string): string {
 
 function isFreeDelivery(s: any): boolean {
     return Number(s.deliveryFee) === 0;
+}
+
+/** 店铺促销文案拆分为多个标签（支持逗号/顿号分隔） */
+function promoTags(s: any): string[] {
+    const raw = String(s?.promoText ?? '');
+    return raw.split(/[,，、]/).map(x => x.trim()).filter(Boolean).slice(0, 3);
 }
 
 function ratingText(s: any): string {
@@ -1830,6 +1845,7 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .sec { display: flex; justify-content: space-between; align-items: baseline; padding: 28rpx 4rpx 8rpx; }
 .sec-t { font-size: 32rpx; font-weight: 600; color: var(--w-text); }
 .sec-n { font-size: 22rpx; color: var(--w-text-muted); }
+.sec-eta { color: $brand; margin-right: 12rpx; }
 .sec-more { font-size: 22rpx; color: var(--w-brand-text); }
 /* 搜索无结果兜底：提示 + 纠错词 + 换品类 */
 .empty-search { display: flex; flex-direction: column; align-items: center; gap: 10rpx; padding: 40rpx 30rpx; background: var(--w-surface); border-radius: $radius-card; margin-top: 16rpx; }

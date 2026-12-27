@@ -207,6 +207,7 @@
                                 <text v-if="hotRank(g)" class="hot-rank" :class="'hot-rank--' + hotRank(g)">TOP {{ hotRank(g) }}</text>
                                 <text class="good-name">{{ g.name }}</text>
                                 <text v-if="isNewGood(g)" class="good-tag good-tag--new">{{ $t('menu.newTag') }}</text>
+                                <text v-for="tg in productTagsOf(g)" :key="tg" class="good-tag good-tag--custom">{{ tg }}</text>
                                 <text v-if="isSharedGood(g)" class="good-tag good-tag--shared">{{ $t('menu.dishFromFriend') }}</text>
                                 <text v-if="goodSoldOut(g)" class="good-tag good-tag--sold">{{ $t('menu.soldOut') }}</text>
                                 <text v-else-if="goodLeft(g) != null" class="good-tag good-tag--left">{{ $t('menu.leftCount').replace('{n}', String(goodLeft(g))) }}</text>
@@ -215,17 +216,22 @@
                             <text class="good-desc">{{ plainDescription(g.description) }}</text>
                             <!-- 口味偏好命中：忌口 / 过敏原（进店即提示，避免误点） -->
                             <text v-if="tasteTag(g)" class="good-taste" :class="{ warn: tasteTag(g).warn }">{{ tasteTag(g).text }}</text>
-                            <view class="good-rate" v-if="g.customFields?.reviewCount > 0">
-                                <text class="good-rate__star">★</text>
-                                <text class="good-rate__num">{{ (g.customFields.reviewRating || 0).toFixed(1) }}</text>
-                                <text class="good-rate__cnt">{{ $t('menu.reviewCount').replace('{n}', String(g.customFields.reviewCount)) }}</text>
+                            <view class="good-rate" v-if="g.customFields?.reviewCount > 0 || monthlySalesOf(g) > 0">
+                                <template v-if="g.customFields?.reviewCount > 0">
+                                    <text class="good-rate__star">★</text>
+                                    <text class="good-rate__num">{{ (g.customFields.reviewRating || 0).toFixed(1) }}</text>
+                                    <text class="good-rate__cnt">{{ $t('menu.reviewCount').replace('{n}', String(g.customFields.reviewCount)) }}</text>
+                                </template>
+                                <text v-if="monthlySalesOf(g) > 0" class="good-rate__sales">{{ $t('home.monthlySales').replace('{n}', String(monthlySalesOf(g))) }}</text>
                             </view>
                             <view class="good-coupon" v-if="couponOf(g)" @tap.stop="claimProduct(couponOf(g))">
                                 <text class="good-coupon__txt">{{ couponChipText(couponOf(g)) }}</text>
                                 <text class="good-coupon__action">{{ couponClaimed(g.id) ? $t('menu.claimed') : $t('menu.claim') }}</text>
                             </view>
                             <view class="price-row">
-                                <PriceTag :price="g.variants[0]?.priceWithTax || 0" />
+                                <PriceTag :price="displayPriceOf(g)" :original-price="originalPriceOf(g) || undefined" />
+                                <text v-if="hasPriceRange(g)" class="good-from">{{ $t('menu.priceFrom') }}</text>
+                                <text v-if="discountOf(g)" class="good-discount">{{ discountOf(g) }}</text>
                                 <text class="good-nearby" @tap.stop="openNearby(g)">📍 {{ $t('menu.nearbyStock') }}</text>
                             </view>
                         </view>
@@ -522,6 +528,7 @@ import { naAgeDays, NEW_WINDOW_DAYS } from '../../utils/new-arrivals';
 import { saAlternatives, saReason, saAvailableVariants, type SaItem } from '../../utils/soldout-alternative';
 import { getStoreStatus } from '../../utils/store-status';
 import { etaRange, etaClockText } from '../../utils/delivery-eta';
+import { resolveOriginalPrice, formatDiscountText } from '../../utils/store-card';
 import { theme, initTheme } from '../../utils/theme';
 import { sharePage } from '../../utils/share';
 import { addItemToOrder } from '../../api/mutations/cart';
@@ -919,6 +926,37 @@ async function crossSellAdd(it: { v: any }) {
 const hotList = computed<HotDish[]>(() => topDishes(products.value, 6));
 const hotShow = computed(() => hotVisible(hotList.value));
 /** 行内角标：榜内前三返回 1..3，否则 0 */
+/** 商品标签：商品自定义字段 CSV，最多展示 2 个 */
+function productTagsOf(g: any): string[] {
+    const raw = g?.customFields?.waimaiProductTags ?? '';
+    if (Array.isArray(raw)) return raw.map(String).map(s => s.trim()).filter(Boolean).slice(0, 2);
+    return String(raw).split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 2);
+}
+function monthlySalesOf(g: any): number {
+    return Number(g?.customFields?.waimaiMonthlySales) || 0;
+}
+function minPriceOf(g: any): number {
+    const prices = (g?.variants ?? []).map((v: any) => Number(v.priceWithTax) || 0).filter((n: number) => n > 0);
+    return prices.length ? Math.min(...prices) : Number(g?.variants?.[0]?.priceWithTax) || 0;
+}
+function maxPriceOf(g: any): number {
+    const prices = (g?.variants ?? []).map((v: any) => Number(v.priceWithTax) || 0).filter((n: number) => n > 0);
+    return prices.length ? Math.max(...prices) : Number(g?.variants?.[0]?.priceWithTax) || 0;
+}
+function hasPriceRange(g: any): boolean {
+    return (g?.variants?.length ?? 0) > 1 && minPriceOf(g) !== maxPriceOf(g);
+}
+function displayPriceOf(g: any): number {
+    return hasPriceRange(g) ? minPriceOf(g) : Number(g?.variants?.[0]?.priceWithTax) || 0;
+}
+function originalPriceOf(g: any): number | null {
+    return resolveOriginalPrice(g?.customFields?.waimaiOriginalPrice, displayPriceOf(g));
+}
+function discountOf(g: any): string {
+    const orig = originalPriceOf(g);
+    return orig ? formatDiscountText(orig, displayPriceOf(g)) : '';
+}
+
 function hotRank(g: any): number {
     return hotRankOf(String(g?.id ?? ''), hotList.value);
 }
@@ -2048,6 +2086,9 @@ function goCheckout() {
 .good-tag--left { color: var(--w-warn-text, #b45309); background: var(--w-warn-soft, #fef3c7); }
 .good-tag--shared { color: #fff; background: $brand; }
 .good-tag--new { color: #fff; background: linear-gradient(135deg, #ff6600, #ff9500); }
+.good-tag--custom { color: $brand; background: var(--w-brand-soft); }
+.good-from { font-size: 20rpx; color: var(--w-text-muted); margin-left: -10rpx; }
+.good-discount { font-size: 18rpx; line-height: 26rpx; padding: 0 8rpx; border-radius: 6rpx; color: #fff; background: #ff4d4f; }
 .good--hl { background: var(--w-brand-soft); border-radius: $radius; box-shadow: inset 0 0 0 2rpx $brand; }
 /* 热销 TOP 角标：金 #f5a623 / 银 #9aa5b1 / 铜 #c98a5e；TOP1 行描边高亮 */
 .hot-rank { flex-shrink: 0; font-size: 18rpx; line-height: 1; font-weight: 700; color: #fff; border-radius: 6rpx; padding: 4rpx 10rpx; }
@@ -2063,6 +2104,7 @@ function goCheckout() {
 .good-rate__star { color: #f59e0b; font-size: 22rpx; }
 .good-rate__num { color: #f59e0b; font-weight: 600; }
 .good-rate__cnt { color: var(--w-text-muted); }
+.good-rate__sales { color: var(--w-text-muted); margin-left: 8rpx; }
 .price-row { margin-top: 4rpx; display: flex; align-items: center; gap: 16rpx; }
 .good-nearby { font-size: 20rpx; color: var(--w-brand-text); background: var(--w-brand-soft); border-radius: 999rpx; padding: 6rpx 14rpx; white-space: nowrap; }
 .good-coupon { display: inline-flex; align-items: center; gap: 8rpx; margin-top: 8rpx; padding: 2rpx 12rpx; border: 1rpx solid #ff6600; border-radius: 6rpx; background: #fff7f0; }

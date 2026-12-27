@@ -411,29 +411,53 @@
                 <EmptyState v-if="!shown.length && !searchNoResult && !(searchKeyword && (searching || searchProductHits.length || hotStores.length))" :text="emptyText" />
                 <view v-else class="cards">
                     <view v-for="s in shown" :key="s.channelId" class="card" @tap="enterStore(s)">
-                        <image v-if="s.logo" class="logo" :src="s.logo" mode="aspectFill" />
-                        <view v-else class="logo logo-text">{{ s.name.slice(0, 1) }}</view>
-                        <view class="info">
-                            <view class="name-row">
-                                <text class="name">{{ s.name }}</text>
-                                <text v-if="s.paused" class="paused">{{ $t('home.paused') }}</text>
-                                <text v-else-if="storeStatusOf(s) === 'closed'" class="paused paused--closed">{{ $t('home.storeClosed') }}</text>
-                                <text v-else-if="storeStatusOf(s) === 'closing'" class="paused paused--closing">{{ $t('home.storeClosing') }}</text>
+                        <view class="card-top">
+                            <image v-if="s.logo" class="logo" :src="s.logo" mode="aspectFill" />
+                            <view v-else class="logo logo-text">{{ s.name.slice(0, 1) }}</view>
+                            <view class="info">
+                                <view class="name-row">
+                                    <text class="name">{{ s.name }}</text>
+                                    <text v-if="s.paused" class="paused">{{ $t('home.paused') }}</text>
+                                    <text v-else-if="storeStatusOf(s) === 'closed'" class="paused paused--closed">{{ $t('home.storeClosed') }}</text>
+                                    <text v-else-if="storeStatusOf(s) === 'closing'" class="paused paused--closing">{{ $t('home.storeClosing') }}</text>
+                                </view>
+                                <view class="rate-row">
+                                    <text v-if="ratingText(s)" class="score">★ {{ ratingText(s) }}</text>
+                                    <text v-if="s.reviewCount" class="rate-cnt">{{ $t('home.reviewCount').replace('{n}', String(s.reviewCount)) }}</text>
+                                    <text class="meta-inline">{{ $t('home.monthlySales').replace('{n}', String(s.monthlySales)) }}</text>
+                                </view>
+                                <view class="meta meta--delivery">
+                                    <text v-if="s.deliveryMinutes != null">{{ $t('home.deliveryMinutes').replace('{n}', String(s.deliveryMinutes)) }}</text>
+                                    <text v-if="distanceText(s)">{{ distanceText(s) }}</text>
+                                    <text v-if="feeText(s)">{{ feeText(s) }}</text>
+                                    <text v-if="minOrderText(s)">{{ minOrderText(s) }}</text>
+                                </view>
+                                <view class="tags">
+                                    <text class="tag tag-route">{{ routeText(s.routesEnabled) }}</text>
+                                    <text v-if="s.promoText" class="tag tag-promo">{{ s.promoText }}</text>
+                                    <text v-if="!s.paused && storeStatusOf(s) === 'closed'" class="tag tag-watch" :class="{ on: watched(s) }" @tap.stop="toggleWatch(s)">
+                                        {{ watched(s) ? $t('openWatch.watched') : '🔔 ' + $t('openWatch.watch') }}
+                                    </text>
+                                </view>
                             </view>
-                            <text class="meta">{{ $t('home.monthlySales').replace('{n}', String(s.monthlySales)) }}</text>
-                            <view class="tags">
-                                <text class="tag tag-route">{{ deliveryTag(s) || routeText(s.routesEnabled) }}</text>
-                                <text v-if="s.promoText" class="tag tag-promo">{{ s.promoText }}</text>
-                                <text v-if="isFreeDelivery(s)" class="tag tag-free">{{ $t('home.freeDeliveryTag') }}</text>
-                                <text v-if="!s.paused && storeStatusOf(s) === 'closed'" class="tag tag-watch" :class="{ on: watched(s) }" @tap.stop="toggleWatch(s)">
-                                    {{ watched(s) ? $t('openWatch.watched') : '🔔 ' + $t('openWatch.watch') }}
-                                </text>
+                            <view class="fav" :class="{ on: favorites.isFavorite(s.channelId) }" @tap.stop="toggleFav(s)">
+                                <text>{{ favorites.isFavorite(s.channelId) ? '♥' : '♡' }}</text>
+                            </view>
+                            <text class="chev">›</text>
+                        </view>
+                        <view v-if="s.featuredProducts?.length" class="card-dishes">
+                            <view v-for="d in s.featuredProducts" :key="d.variantId" class="dish" @tap.stop="addFeatured(s, d)">
+                                <image v-if="d.image" class="dish-img" :src="d.image" mode="aspectFill" />
+                                <view v-else class="dish-img dish-img--text">{{ (d.name || '?').slice(0, 1) }}</view>
+                                <view class="dish-info">
+                                    <text class="dish-name">{{ d.name }}</text>
+                                    <view class="dish-foot">
+                                        <text class="dish-price">¥{{ fenText(d.price) }}</text>
+                                        <text class="dish-add">+</text>
+                                    </view>
+                                </view>
                             </view>
                         </view>
-                        <view class="fav" :class="{ on: favorites.isFavorite(s.channelId) }" @tap.stop="toggleFav(s)">
-                            <text>{{ favorites.isFavorite(s.channelId) ? '♥' : '♡' }}</text>
-                        </view>
-                        <text class="chev">›</text>
                     </view>
                 </view>
             </template>
@@ -521,6 +545,7 @@ import { isH5Runtime, uniApi } from '../../modules/nav/platform';
 import { getActiveOrder } from '../../api/queries/order';
 import { useTenantStore } from '../../stores/tenant';
 import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
+import { formatDistanceText, formatRatingText, formatYuanFromFen } from '../../utils/store-card';
 import { getStoreStatus, type StoreOpenState } from '../../utils/store-status';
 import { isWatched, watchStore, unwatchStore, openedWatched, type OpenedStore } from '../../utils/open-watch';
 import { currentMealSlot, recommendStores } from '../../utils/time-slot';
@@ -1299,6 +1324,42 @@ function isFreeDelivery(s: any): boolean {
     return Number(s.deliveryFee) === 0;
 }
 
+function ratingText(s: any): string {
+    return formatRatingText(s?.rating);
+}
+
+function distanceText(s: any): string {
+    return formatDistanceText(s?.distanceM);
+}
+
+function feeText(s: any): string {
+    if (s?.deliveryFee == null) return '';
+    const fee = Number(s.deliveryFee);
+    if (!Number.isFinite(fee)) return '';
+    return fee === 0
+        ? locale.t('home.freeDeliveryTag')
+        : locale.t('home.deliveryFee').replace('{d}', formatYuanFromFen(fee));
+}
+
+function minOrderText(s: any): string {
+    if (s?.minOrderAmount == null) return '';
+    const v = Number(s.minOrderAmount);
+    if (!Number.isFinite(v) || v <= 0) return '';
+    return locale.t('home.minOrder').replace('{d}', formatYuanFromFen(v));
+}
+
+/** 招牌菜卡片加购：带 variantId 进店自动加购（复用菜单页 add 参数） */
+function addFeatured(s: any, d: any) {
+    if (s.paused) return uni.showToast({ title: locale.t('home.shopPaused'), icon: 'none' });
+    if (storeStatusOf(s) === 'closed') return uni.showToast({ title: locale.t('home.storeClosed'), icon: 'none' });
+    if (!d?.variantId) return enterStore(s);
+    const routes = (s.routesEnabled || []).join(',');
+    const cid = s.channelId != null ? `&cid=${s.channelId}` : '';
+    uni.navigateTo({
+        url: `/pages/shop/menu?token=${s.channelToken}&name=${encodeURIComponent(s.name)}&routes=${encodeURIComponent(routes)}${cid}&add=${d.variantId}`,
+    });
+}
+
 function resetFilters() {
     filters.value = {};
 }
@@ -1647,7 +1708,8 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .chip { font-size: 24rpx; line-height: 1; padding: 16rpx 26rpx; border-radius: 999rpx; background: var(--w-bg, #f5f5f5); color: var(--w-text-secondary, #666); border: 1rpx solid transparent; }
 .chip--fix { color: var(--w-brand-text); border-color: $brand; font-weight: 600; }
 .cards { display: flex; flex-direction: column; gap: 16rpx; padding-bottom: 8rpx; }
-.card { display: flex; align-items: center; gap: 20rpx; background: var(--w-surface); border-radius: $radius-card; padding: 24rpx; }
+.card { display: block; background: var(--w-surface); border-radius: $radius-card; padding: 24rpx; }
+.card-top { display: flex; align-items: center; gap: 20rpx; }
 .logo { width: 120rpx; height: 120rpx; border-radius: $radius; flex-shrink: 0; }
 .logo-text { background: var(--w-brand-soft); color: var(--w-brand-text); font-size: 48rpx; text-align: center; line-height: 120rpx; }
 .info { flex: 1; min-width: 0; }
@@ -1657,6 +1719,21 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .paused--closed { color: #b42318; border-color: #f3b6b0; background: #fff2f0; }
 .paused--closing { color: #b45309; border-color: #ffd9ad; background: #fff8ef; }
 .meta { display: block; font-size: 24rpx; color: var(--w-text-muted); margin-top: 6rpx; }
+.rate-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; margin-top: 6rpx; }
+.score { font-size: 24rpx; color: #ff8a00; font-weight: 600; }
+.rate-cnt { font-size: 22rpx; color: var(--w-text-muted); }
+.meta-inline { font-size: 22rpx; color: var(--w-text-muted); }
+.meta--delivery { display: flex; flex-wrap: wrap; gap: 6rpx 16rpx; margin-top: 4rpx;
+  text { font-size: 22rpx; color: var(--w-text-muted); } }
+.card-dishes { display: flex; gap: 12rpx; margin-top: 18rpx; padding-top: 16rpx; border-top: 1rpx solid var(--w-border); }
+.dish { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8rpx; background: var(--w-bg); border-radius: 12rpx; padding: 8rpx; }
+.dish-img { width: 76rpx; height: 76rpx; border-radius: 10rpx; flex-shrink: 0; }
+.dish-img--text { background: var(--w-brand-soft); color: var(--w-brand-text); text-align: center; line-height: 76rpx; font-size: 30rpx; }
+.dish-info { flex: 1; min-width: 0; }
+.dish-name { display: block; font-size: 20rpx; color: var(--w-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dish-foot { display: flex; align-items: center; justify-content: space-between; gap: 6rpx; margin-top: 4rpx; }
+.dish-price { font-size: 22rpx; color: var(--w-brand-text); font-weight: 600; }
+.dish-add { width: 32rpx; height: 32rpx; line-height: 30rpx; text-align: center; border-radius: 50%; background: $brand; color: #fff; font-size: 26rpx; flex-shrink: 0; }
 .tags { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 12rpx; }
 .tag { font-size: 20rpx; padding: 2rpx 12rpx; border-radius: 8rpx; }
 .tag-route { color: var(--w-text-muted); background: var(--w-bg); }

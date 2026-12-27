@@ -254,8 +254,8 @@
                 ><text class="pico">{{ tagIcon(t) }}</text>{{ tagLabel(t) }}</view>
             </scroll-view>
             <scroll-view scroll-x class="sortbar" v-if="!keyword">
-                <view class="sort-chip" :class="{ on: sortBy === 'distance' }" @tap="sortBy = 'distance'">{{ $t('home.sortDistance') }}</view>
                 <view class="sort-chip" :class="{ on: sortBy === 'default' }" @tap="sortBy = 'default'">{{ $t('home.sortDefault') }}</view>
+                <view class="sort-chip" :class="{ on: sortBy === 'distance' }" @tap="sortBy = 'distance'">{{ $t('home.sortDistance') }}</view>
                 <view class="sort-chip" :class="{ on: sortBy === 'fastest' }" @tap="sortBy = 'fastest'">{{ $t('home.sortFastest') }}</view>
                 <view class="sort-chip" :class="{ on: sortBy === 'minOrder' }" @tap="sortBy = 'minOrder'">{{ $t('home.sortMinOrder') }}</view>
                 <view class="sort-chip" :class="{ on: sortBy === 'freeDelivery' }" @tap="sortBy = 'freeDelivery'">{{ $t('home.sortFreeDelivery') }}</view>
@@ -293,8 +293,20 @@
                         <image v-if="p.image" class="item-img" :src="p.image" mode="aspectFill" />
                         <view v-else class="item-img item-img--text">{{ (p.name || '?').slice(0, 1) }}</view>
                         <text class="item-name">{{ p.name || $t('home.itemPlaceholder') }}</text>
-                        <text class="item-price" v-if="p.price != null">¥{{ fenText(p.price) }}</text>
+                        <view v-if="productTagsOf(p).length || productDiscountOf(p)" class="tag-row">
+                            <text v-if="productDiscountOf(p)" class="p-tag p-tag--discount">{{ productDiscountOf(p) }}</text>
+                            <text v-for="tg in productTagsOf(p)" :key="tg" class="p-tag">{{ tg }}</text>
+                        </view>
                         <text class="item-store">{{ p.storeName || '' }}</text>
+                        <text v-if="productMetaText(p)" class="item-meta">{{ productMetaText(p) }}</text>
+                        <view class="item-foot">
+                            <view class="price-wrap">
+                                <text class="item-price" v-if="p.price != null">¥{{ fenText(p.price) }}</text>
+                                <text v-else class="item-price">—</text>
+                                <text v-if="productOriginalPriceOf(p)" class="orig-price">¥{{ fenText(productOriginalPriceOf(p)) }}</text>
+                            </view>
+                            <text class="item-add" @tap.stop="addProductVariant(p)">+</text>
+                        </view>
                     </view>
                 </scroll-view>
             </view>
@@ -306,23 +318,48 @@
                         <image v-if="it.image" class="item-img" :src="it.image" mode="aspectFill" />
                         <view v-else class="item-img item-img--text">{{ it.name.slice(0, 1) }}</view>
                         <text class="item-name">{{ it.name }}</text>
-                        <text class="item-price">¥{{ fenText(it.price) }}</text>
+                        <view v-if="productTagsOf(it).length || productDiscountOf(it)" class="tag-row">
+                            <text v-if="productDiscountOf(it)" class="p-tag p-tag--discount">{{ productDiscountOf(it) }}</text>
+                            <text v-for="tg in productTagsOf(it)" :key="tg" class="p-tag">{{ tg }}</text>
+                        </view>
                         <text class="item-store">{{ it.storeName || '' }}</text>
+                        <text v-if="productMetaText(it)" class="item-meta">{{ productMetaText(it) }}</text>
+                        <view class="item-foot">
+                            <view class="price-wrap">
+                                <text class="item-price">¥{{ fenText(it.price) }}</text>
+                                <text v-if="productOriginalPriceOf(it)" class="orig-price">¥{{ fenText(productOriginalPriceOf(it)) }}</text>
+                            </view>
+                            <text class="item-add" @tap.stop="addProductVariant(it)">+</text>
+                        </view>
                     </view>
                 </scroll-view>
             </view>
-            <!-- 猜你喜欢：足迹+常买+店铺月售打分的个性化推荐（与常买/收藏去重） -->
+            <!-- 猜你喜欢：足迹+常买+店铺月售打分的个性化推荐（与常买/收藏去重），双列商品流 -->
             <view v-if="guessProducts.length" class="recent">
                 <view class="sec"><text class="sec-t">{{ $t('home.guessTitle') }}</text></view>
-                <scroll-view scroll-x class="recent-row">
-                    <view v-for="p in guessProducts" :key="'guess-' + p.key" class="item-card" @tap="openGuessProduct(p)">
-                        <image v-if="p.image" class="item-img" :src="p.image" mode="aspectFill" />
-                        <view v-else class="item-img item-img--text">{{ p.name.slice(0, 1) }}</view>
-                        <text class="item-name">{{ p.name }}</text>
-                        <text class="item-price" v-if="p.price">¥{{ fenText(p.price) }}</text>
-                        <text class="item-store">{{ p.storeName || '' }}</text>
+                <view class="goods-grid">
+                    <view v-for="p in guessProducts" :key="'guess-' + p.key" class="goods-card" @tap="openGuessProduct(p)">
+                        <image v-if="p.image" class="goods-img" :src="p.image" mode="aspectFill" />
+                        <view v-else class="goods-img goods-img--text">{{ (p.name || '?').slice(0, 1) }}</view>
+                        <view class="goods-body">
+                            <text class="goods-name">{{ p.name }}</text>
+                            <view v-if="productTagsOf(p).length || productDiscountOf(p)" class="tag-row">
+                                <text v-if="productDiscountOf(p)" class="p-tag p-tag--discount">{{ productDiscountOf(p) }}</text>
+                                <text v-for="tg in productTagsOf(p)" :key="tg" class="p-tag">{{ tg }}</text>
+                            </view>
+                            <text class="goods-store">{{ p.storeName || '' }}</text>
+                            <text v-if="productMetaText(p)" class="goods-meta">{{ productMetaText(p) }}</text>
+                            <view class="goods-foot">
+                                <view class="price-wrap">
+                                    <text class="goods-price" v-if="p.price">¥{{ fenText(p.price) }}</text>
+                                    <text class="goods-price" v-else>—</text>
+                                    <text v-if="productOriginalPriceOf(p)" class="orig-price">¥{{ fenText(productOriginalPriceOf(p)) }}</text>
+                                </view>
+                                <text class="goods-add" @tap.stop="addProductVariant(p)">+</text>
+                            </view>
+                        </view>
                     </view>
-                </scroll-view>
+                </view>
             </view>
             <!-- 热销榜：全平台月售 Top8 店铺常驻横滑（前三名排名角标），有搜索词时隐藏让位结果 -->
             <view v-if="!searchKeyword && hotSaleStores.length" class="recent">
@@ -350,9 +387,18 @@
                         <view v-else class="phit-img phit-img--text">{{ hit.product.name.slice(0, 1) }}</view>
                         <view class="phit-info">
                             <text class="phit-name">{{ hit.product.name }}</text>
+                            <view v-if="hitTags(hit).length || hitDiscount(hit)" class="tag-row">
+                                <text v-if="hitDiscount(hit)" class="p-tag p-tag--discount">{{ hitDiscount(hit) }}</text>
+                                <text v-for="tg in hitTags(hit)" :key="tg" class="p-tag">{{ tg }}</text>
+                            </view>
                             <text class="phit-store">{{ hit.store.name }}</text>
+                            <text v-if="hitMetaText(hit)" class="phit-meta">{{ hitMetaText(hit) }}</text>
                         </view>
-                        <text class="phit-price" v-if="hit.variant">¥{{ fenText(hit.variant.priceWithTax) }}</text>
+                        <view class="phit-right">
+                            <text class="phit-price" v-if="hit.variant">¥{{ fenText(hit.variant.priceWithTax) }}</text>
+                            <text v-if="hitOriginalPrice(hit)" class="phit-orig">¥{{ fenText(hitOriginalPrice(hit)) }}</text>
+                            <text v-if="hit.variant" class="phit-add" @tap.stop="addProductHit(hit)">+</text>
+                        </view>
                     </view>
                 </view>
             </template>
@@ -545,7 +591,7 @@ import { isH5Runtime, uniApi } from '../../modules/nav/platform';
 import { getActiveOrder } from '../../api/queries/order';
 import { useTenantStore } from '../../stores/tenant';
 import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
-import { formatDistanceText, formatRatingText, formatYuanFromFen } from '../../utils/store-card';
+import { formatDistanceText, formatRatingText, formatYuanFromFen, resolveOriginalPrice, formatDiscountText } from '../../utils/store-card';
 import { getStoreStatus, type StoreOpenState } from '../../utils/store-status';
 import { isWatched, watchStore, unwatchStore, openedWatched, type OpenedStore } from '../../utils/open-watch';
 import { currentMealSlot, recommendStores } from '../../utils/time-slot';
@@ -573,7 +619,7 @@ const keyword = ref('');
 const activeTag = ref('全部');
 const loading = ref(true);
 const stores = ref<any[]>([]);
-const sortBy = ref<StoreSort>('distance');
+const sortBy = ref<StoreSort>('default');
 const filterOpen = ref(false);
 const filters = ref<StoreFilterOptions>({});
 
@@ -760,6 +806,91 @@ function openProductHit(hit: { store: any; product: any }) {
     uni.navigateTo({ url: `/pages/shop/menu?token=${s.channelToken}&name=${encodeURIComponent(s.name)}&routes=${encodeURIComponent(routes)}${cid}&q=${encodeURIComponent(hit.product.name)}` });
 }
 
+/** 商品卡店铺决策信息：评分 · 时效 · 距离 · 配送费 */
+function storeMetaParts(s: any): string {
+    if (!s) return '';
+    return [
+        ratingText(s),
+        s.deliveryMinutes != null ? locale.t('home.deliveryMinutes').replace('{n}', String(s.deliveryMinutes)) : '',
+        distanceText(s),
+        feeText(s),
+    ].filter(Boolean).join(' · ');
+}
+function productMetaText(p: any): string {
+    return storeMetaParts(storeOfVariant(p));
+}
+/** 商品标签：优先取商品配置的 CSV，最多展示 3 个 */
+function productTagsOf(p: any): string[] {
+    const raw = p?.productTags ?? p?.customFields?.waimaiProductTags ?? p?.product?.customFields?.waimaiProductTags ?? '';
+    if (Array.isArray(raw)) return raw.map(String).map(s => s.trim()).filter(Boolean).slice(0, 3);
+    return String(raw).split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3);
+}
+/** 划线价（分）：仅当高于当前售价时展示，否则返回 null */
+function productOriginalPriceOf(p: any): number | null {
+    const raw = p?.originalPrice ?? p?.customFields?.waimaiOriginalPrice ?? p?.product?.customFields?.waimaiOriginalPrice;
+    return resolveOriginalPrice(raw, p?.price ?? p?.variant?.priceWithTax);
+}
+/** 折扣文案：售价/划线价 → 8.5折；无折扣返回空串 */
+function discountTextOf(originalPrice: number | null, price: number): string {
+    return formatDiscountText(originalPrice, price);
+}
+function productDiscountOf(p: any): string {
+    const orig = productOriginalPriceOf(p);
+    return orig ? discountTextOf(orig, Number(p?.price ?? 0)) : '';
+}
+function hitOriginalPrice(hit: any): number | null {
+    return productOriginalPriceOf({
+        originalPrice: hit?.product?.customFields?.waimaiOriginalPrice,
+        price: hit?.variant?.priceWithTax,
+    });
+}
+function hitDiscount(hit: any): string {
+    const orig = hitOriginalPrice(hit);
+    return orig ? discountTextOf(orig, Number(hit?.variant?.priceWithTax ?? 0)) : '';
+}
+function hitTags(hit: any): string[] {
+    return productTagsOf({ product: hit?.product });
+}
+function hitMetaText(hit: any): string {
+    const cf = hit?.product?.customFields ?? {};
+    const productParts: string[] = [];
+    if (cf.waimaiMonthlySales) {
+        productParts.push(locale.t('home.monthlySales').replace('{n}', String(cf.waimaiMonthlySales)));
+    }
+    if (cf.reviewRating) productParts.push(`★${Number(cf.reviewRating).toFixed(1)}`);
+    const storeParts = storeMetaParts(hit?.store);
+    if (storeParts) productParts.push(storeParts);
+    return productParts.join(' · ');
+}
+function ensureStoreOpenForAdd(s: any): boolean {
+    if (s?.paused) { uni.showToast({ title: locale.t('home.shopPaused'), icon: 'none' }); return false; }
+    if (s && storeStatusOf(s) === 'closed') { uni.showToast({ title: locale.t('home.storeClosed'), icon: 'none' }); return false; }
+    return true;
+}
+/** 商品卡加购：带 variantId 进店自动加购（复用菜单页 add 参数） */
+function addProductVariant(p: any) {
+    const s = storeOfVariant(p);
+    const token = p.channelToken || s?.channelToken;
+    if (!token) { uni.showToast({ title: locale.t('home.shopPaused'), icon: 'none' }); return; }
+    if (!ensureStoreOpenForAdd(s)) return;
+    if (!p.variantId) { openGuessProduct(p); return; }
+    const cidVal = p.channelId ?? s?.channelId;
+    const cid = cidVal != null ? `&cid=${cidVal}` : '';
+    const routes = (s?.routesEnabled || p.routes || '').toString();
+    uni.navigateTo({ url: `/pages/shop/menu?token=${token}&name=${encodeURIComponent(s?.name || p.storeName || '')}&routes=${encodeURIComponent(routes)}${cid}&add=${p.variantId}` });
+}
+function addProductHit(hit: { store: any; product: any; variant?: any }) {
+    const s = hit?.store;
+    if (!s) return;
+    if (!s.channelToken) { uni.showToast({ title: locale.t('home.shopPaused'), icon: 'none' }); return; }
+    if (!ensureStoreOpenForAdd(s)) return;
+    const variantId = hit.variant?.id;
+    const cid = s.channelId != null ? `&cid=${s.channelId}` : '';
+    const routes = (s.routesEnabled || []).join(',');
+    const pos = variantId ? `&add=${variantId}` : `&q=${encodeURIComponent(hit.product.name)}`;
+    uni.navigateTo({ url: `/pages/shop/menu?token=${s.channelToken}&name=${encodeURIComponent(s.name)}&routes=${encodeURIComponent(routes)}${cid}${pos}` });
+}
+
 /** 收藏商品：补齐渠道后带 q 进店定位；缺 token 时静默忽略（关机/下线店） */
 const favoriteProducts = computed(() => favorites.variantItems.filter(v => !!v.name).slice(0, 8));
 const recentProducts = computed(() => (keyword.value || searchKeyword.value ? [] : favorites.recentItems.slice(0, 8)));
@@ -817,6 +948,8 @@ function computeGuess(excludeShown: boolean): any[] {
             prev.score += score;
             if (!prev.image && it.image) prev.image = it.image;
             if (!prev.price && it.price) prev.price = Number(it.price);
+            if (prev.originalPrice == null && it.originalPrice != null) prev.originalPrice = Number(it.originalPrice);
+            if (!prev.productTags && it.productTags) prev.productTags = String(it.productTags);
             return;
         }
         pool.set(key, {
@@ -826,6 +959,8 @@ function computeGuess(excludeShown: boolean): any[] {
             name: String(it.name),
             image: it.image ? String(it.image) : '',
             price: Number(it.price) || 0,
+            originalPrice: it.originalPrice != null ? Number(it.originalPrice) : null,
+            productTags: it.productTags != null ? String(it.productTags) : null,
             storeName: it.storeName ? String(it.storeName) : '',
             channelToken: it.channelToken ? String(it.channelToken) : '',
             channelId: it.channelId != null ? String(it.channelId) : undefined,
@@ -1827,12 +1962,32 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .ce-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ce-ico, .ce-more { flex-shrink: 0; }
 /* 商品横排（收藏商品 / 常买商品） */
-.item-card { display: inline-flex; flex-direction: column; width: 168rpx; margin-right: 16rpx; background: var(--w-surface); border-radius: $radius-card; padding: 12rpx; vertical-align: top; }
-.item-img { width: 144rpx; height: 144rpx; border-radius: $radius; }
-.item-img--text { display: flex; align-items: center; justify-content: center; background: var(--w-brand-soft); color: var(--w-brand-text); font-size: 48rpx; }
-.item-name { width: 100%; margin-top: 10rpx; font-size: 22rpx; color: var(--w-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item-price { margin-top: 4rpx; font-size: 24rpx; font-weight: 600; color: var(--w-brand-text); }
+.item-card { display: inline-flex; flex-direction: column; width: 220rpx; margin-right: 16rpx; background: var(--w-surface); border-radius: $radius-card; padding: 12rpx; vertical-align: top; }
+.item-img { width: 196rpx; height: 196rpx; border-radius: $radius; }
+.item-img--text { display: flex; align-items: center; justify-content: center; background: var(--w-brand-soft); color: var(--w-brand-text); font-size: 56rpx; }
+.item-name { width: 100%; margin-top: 10rpx; font-size: 24rpx; color: var(--w-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-price { font-size: 26rpx; font-weight: 600; color: var(--w-brand-text); }
 .item-store { width: 100%; margin-top: 2rpx; font-size: 20rpx; color: var(--w-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-meta { width: 100%; margin-top: 2rpx; font-size: 19rpx; color: var(--w-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-foot { width: 100%; display: flex; align-items: center; justify-content: space-between; margin-top: 6rpx; }
+.price-wrap { display: flex; align-items: baseline; gap: 6rpx; min-width: 0; flex-wrap: wrap; }
+.orig-price { font-size: 20rpx; color: var(--w-text-muted); text-decoration: line-through; }
+.tag-row { display: flex; flex-wrap: wrap; gap: 6rpx; margin-top: 6rpx; }
+.p-tag { font-size: 18rpx; line-height: 28rpx; padding: 0 8rpx; border-radius: 6rpx; color: $brand; background: var(--w-brand-soft); white-space: nowrap; }
+.p-tag--discount { color: #fff; background: #ff4d4f; }
+.item-add { width: 40rpx; height: 40rpx; line-height: 38rpx; text-align: center; border-radius: 50%; background: $brand; color: #fff; font-size: 32rpx; flex-shrink: 0; }
+/* 猜你喜欢：双列商品瀑布流 */
+.goods-grid { display: flex; flex-wrap: wrap; gap: 16rpx; }
+.goods-card { width: calc(50% - 8rpx); background: var(--w-surface); border-radius: $radius-card; overflow: hidden; }
+.goods-img { width: 100%; height: 300rpx; display: block; }
+.goods-img--text { display: flex; align-items: center; justify-content: center; background: var(--w-brand-soft); color: var(--w-brand-text); font-size: 72rpx; }
+.goods-body { padding: 14rpx 16rpx 16rpx; }
+.goods-name { display: block; font-size: 26rpx; color: var(--w-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goods-store { display: block; margin-top: 4rpx; font-size: 21rpx; color: var(--w-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goods-meta { display: block; margin-top: 2rpx; font-size: 19rpx; color: var(--w-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goods-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8rpx; }
+.goods-price { font-size: 28rpx; font-weight: 600; color: var(--w-brand-text); }
+.goods-add { width: 44rpx; height: 44rpx; line-height: 42rpx; text-align: center; border-radius: 50%; background: $brand; color: #fff; font-size: 34rpx; flex-shrink: 0; }
 /* 跨店商品搜索结果 */
 .phits { background: var(--w-surface); border-radius: $radius-card; padding: 0 20rpx; }
 .phit { display: flex; align-items: center; gap: 16rpx; padding: 18rpx 0; border-bottom: 1rpx solid var(--w-border); }
@@ -1842,7 +1997,11 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .phit-info { flex: 1; min-width: 0; }
 .phit-name { display: block; font-size: 26rpx; color: var(--w-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phit-store { display: block; margin-top: 4rpx; font-size: 22rpx; color: var(--w-text-muted); }
-.phit-price { flex-shrink: 0; font-size: 26rpx; font-weight: 600; color: var(--w-brand-text); }
+.phit-meta { display: block; margin-top: 2rpx; font-size: 20rpx; color: var(--w-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phit-right { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 8rpx; }
+.phit-price { font-size: 26rpx; font-weight: 600; color: var(--w-brand-text); }
+.phit-orig { font-size: 20rpx; color: var(--w-text-muted); text-decoration: line-through; }
+.phit-add { width: 44rpx; height: 44rpx; line-height: 42rpx; text-align: center; border-radius: 50%; background: $brand; color: #fff; font-size: 34rpx; }
 /* 楼栋切换弹层（z-index 高于 tabbar 998） */
 .target-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 1000; display: flex; align-items: flex-end; }
 .target-sheet { width: 100%; max-height: 70vh; overflow-y: auto; background: var(--w-surface); border-radius: 28rpx 28rpx 0 0; padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom)); }

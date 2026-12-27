@@ -14,6 +14,10 @@ export interface StoreLike {
     promoText?: string;
     /** 当前定位到门店的直线距离（米）；null=门店未配置坐标或定位不可用 */
     distanceM?: number | null;
+    /** 店铺评分（1 位小数，无评价为 null） */
+    rating?: number | null;
+    /** 月售 */
+    monthlySales?: number | null;
 }
 
 export type StoreSort = 'default' | 'distance' | 'fastest' | 'minOrder' | 'freeDelivery';
@@ -76,5 +80,26 @@ export function sortStores(list: StoreLike[], sort: StoreSort, favoriteIds: stri
     if (sort === 'freeDelivery') {
         return out.sort((a, b) => favFirst(a, b) || (a.deliveryFee ?? Infinity) - (b.deliveryFee ?? Infinity));
     }
-    return favSet.size ? out.sort(favFirst) : out;
+    // 综合排序：评分 > 销量 > 时效 > 距离 > 优惠；休息/今日休业沉底
+    return out.sort((a, b) => favFirst(a, b) || comprehensiveScore(b) - comprehensiveScore(a));
+}
+
+/** 综合排序打分（越高越靠前） */
+export function comprehensiveScore(s: StoreLike): number {
+    let score = 0;
+    if (s.rating != null && Number.isFinite(Number(s.rating))) {
+        score += Math.max(0, Math.min(5, Number(s.rating))) * 12;
+    }
+    const sales = Number(s.monthlySales) || 0;
+    if (sales > 0) score += Math.log10(sales + 1) * 8;
+    if (s.deliveryMinutes != null && Number.isFinite(Number(s.deliveryMinutes))) {
+        score += Math.max(0, 60 - Math.min(60, Number(s.deliveryMinutes))) * 0.3;
+    }
+    if (s.distanceM != null && Number.isFinite(Number(s.distanceM))) {
+        score -= Math.min(10, Number(s.distanceM) / 1000) * 1.5;
+    }
+    if (Number(s.deliveryFee) === 0) score += 4;
+    if (s.promoText) score += 3;
+    if (s.paused || s.closedToday) score -= 100;
+    return score;
 }

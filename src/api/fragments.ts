@@ -43,7 +43,7 @@ export const ORDER_FRAGMENT = `
             id quantity linePriceWithTax unitPriceWithTax proratedLinePrice
             featuredAsset { preview }
             customFields { waimaiAddons }
-            productVariant { id productId name enabled stockLevel featuredAsset { preview } options { name } product { id featuredAsset { preview } customFields { waimaiPackingFee waimaiAddonGroups waimaiCombo } } customFields { shippingProfileId paymentProfileId } }
+            productVariant { id productId name enabled stockLevel featuredAsset { preview } options { name } product { id featuredAsset { preview } customFields { waimaiPackingFee waimaiAddonGroups waimaiCombo waimaiOriginalPrice waimaiProductTags } } customFields { shippingProfileId paymentProfileId } }
         }
         shippingAddress { fullName streetLine1 streetLine2 city province postalCode country phoneNumber }
         billingAddress { fullName streetLine1 streetLine2 city province postalCode country phoneNumber }
@@ -77,7 +77,7 @@ export const CART_FRAGMENT = `
             id quantity linePriceWithTax unitPriceWithTax
             featuredAsset { preview }
             customFields { waimaiAddons }
-            productVariant { id name enabled stockLevel featuredAsset { preview } options { name } product { id featuredAsset { preview } customFields { waimaiPackingFee waimaiAddonGroups waimaiCombo } } }
+            productVariant { id name enabled stockLevel featuredAsset { preview } options { name } product { id featuredAsset { preview } customFields { waimaiPackingFee waimaiAddonGroups waimaiCombo waimaiOriginalPrice waimaiProductTags } } }
         }
         couponCodes
         discounts { description amountWithTax }

@@ -84,7 +84,7 @@ const PRODUCT_LIST_QUERY = `
                 variants { id name priceWithTax stockLevel enabled options { id name code } }
                 optionGroups { id name code options { id name code } }
                 collections { id name slug parent { name } }
-                customFields { reviewRating reviewCount waimaiMonthlySales waimaiSoldOut waimaiPackingFee waimaiAddonGroups waimaiCombo }
+                customFields { reviewRating reviewCount waimaiMonthlySales waimaiSoldOut waimaiPackingFee waimaiAddonGroups waimaiCombo waimaiOriginalPrice waimaiProductTags }
             }
         }
     }
@@ -101,7 +101,7 @@ const PRODUCT_LIST_LITE_QUERY = `
                 id name slug description createdAt
                 featuredAsset { preview }
                 variants { id name priceWithTax stockLevel enabled }
-                customFields { reviewRating reviewCount waimaiMonthlySales waimaiSoldOut waimaiPackingFee waimaiAddonGroups waimaiCombo }
+                customFields { reviewRating reviewCount waimaiMonthlySales waimaiSoldOut waimaiPackingFee waimaiAddonGroups waimaiCombo waimaiOriginalPrice waimaiProductTags }
             }
         }
     }

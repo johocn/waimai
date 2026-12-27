@@ -29,6 +29,10 @@ export interface VariantFavorite {
     name?: string;
     image?: string;
     price?: number;
+    /** 划线价（分） */
+    originalPrice?: number | null;
+    /** 商品标签 CSV */
+    productTags?: string | null;
     storeName?: string;
     at?: number;
 }
@@ -42,6 +46,10 @@ export interface RecentItem {
     name: string;
     price: number;
     image?: string;
+    /** 划线价（分） */
+    originalPrice?: number | null;
+    /** 商品标签 CSV */
+    productTags?: string | null;
     storeName?: string;
     routes?: string;
     at: number;
@@ -78,6 +86,8 @@ function validVariantItems(input: any): VariantFavorite[] {
             name: v.name ? String(v.name) : undefined,
             image: v.image ? String(v.image) : undefined,
             price: v.price != null ? Number(v.price) : undefined,
+            originalPrice: v.originalPrice != null ? Number(v.originalPrice) : undefined,
+            productTags: v.productTags != null ? String(v.productTags) : undefined,
             storeName: v.storeName ? String(v.storeName) : undefined,
             at: Number(v.at) || 0,
         }));
@@ -95,6 +105,8 @@ function validRecentItems(input: any): RecentItem[] {
             name: String(r.name),
             price: Number(r.price) || 0,
             image: r.image ? String(r.image) : undefined,
+            originalPrice: r.originalPrice != null ? Number(r.originalPrice) : undefined,
+            productTags: r.productTags != null ? String(r.productTags) : undefined,
             storeName: r.storeName ? String(r.storeName) : undefined,
             routes: r.routes ? String(r.routes) : undefined,
             at: Number(r.at) || 0,
@@ -253,7 +265,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
         };
         const tokens = new Set<string>();
         for (const v of variantItems.value) {
-            if (v.name) continue;
+            if (v.name && v.originalPrice !== undefined && v.productTags !== undefined) continue;
             const t = tokenOf(v);
             if (t && !attemptedMetaTokens.has(t)) tokens.add(t);
         }
@@ -273,20 +285,24 @@ export const useFavoritesStore = defineStore('favorites', () => {
         }
         let changed = false;
         const next = variantItems.value.map((v) => {
-            if (v.name) return v;
             const token = tokenOf(v);
             const hit = variantMap.get(`${token}:${v.variantId}`);
             if (!hit) return v;
+            const hasDisplay = v.originalPrice !== undefined && v.productTags !== undefined;
+            if (v.name && hasDisplay) return v;
             changed = true;
+            const cf = hit.product.customFields ?? {};
             // 老收藏首次回填时以当前价建立快照基线，避免打开收藏页即误报降价
             if (priceSnapshot(v.variantId) == null) rememberFavPrice(v.variantId, hit.variant.priceWithTax);
             return {
                 ...v,
                 channelToken: token,
                 productId: String(hit.product.id),
-                name: hit.product.name,
-                image: hit.product.featuredAsset?.preview,
+                name: v.name || hit.product.name,
+                image: v.image || hit.product.featuredAsset?.preview,
                 price: hit.variant.priceWithTax,
+                originalPrice: cf.waimaiOriginalPrice != null ? Number(cf.waimaiOriginalPrice) : null,
+                productTags: cf.waimaiProductTags != null ? String(cf.waimaiProductTags) : null,
                 storeName: v.storeName || stores.find((s: any) => s.channelToken === token)?.name,
             };
         });
@@ -345,6 +361,8 @@ export const useFavoritesStore = defineStore('favorites', () => {
             name: String(item.name),
             price: Number(item.price) || 0,
             image: item.image ? String(item.image) : undefined,
+            originalPrice: item.originalPrice != null ? Number(item.originalPrice) : undefined,
+            productTags: item.productTags != null ? String(item.productTags) : undefined,
             storeName: item.storeName ? String(item.storeName) : undefined,
             routes: item.routes ? String(item.routes) : undefined,
             at: Date.now(),

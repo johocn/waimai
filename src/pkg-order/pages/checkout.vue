@@ -2745,6 +2745,8 @@ function recordRecentItems() {
             name: v.name,
             price: Number(line.unitPriceWithTax ?? v.priceWithTax ?? 0),
             image: v.featuredAsset?.preview,
+            originalPrice: v.product?.customFields?.waimaiOriginalPrice ?? null,
+            productTags: v.product?.customFields?.waimaiProductTags ?? null,
             storeName: storeMeta.value.storeName,
             routes: storeMeta.value.routes,
         });

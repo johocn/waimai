@@ -19,3 +19,19 @@ export function formatRatingText(rating: number | null | undefined): string {
     if (rating == null || !Number.isFinite(n) || n <= 0) return '';
     return n.toFixed(1);
 }
+
+/** 划线价解析：仅当大于 0 且高于当前售价时返回（分），否则 null */
+export function resolveOriginalPrice(raw: any, price: any): number | null {
+    const n = Number(raw);
+    if (raw == null || !Number.isFinite(n) || n <= 0) return null;
+    const cur = Number(price);
+    if (Number.isFinite(cur) && cur > 0 && n <= cur) return null;
+    return Math.round(n);
+}
+
+/** 折扣文案：售价/划线价 → 8.5折；无有效折扣返回空串 */
+export function formatDiscountText(originalPrice: number | null, price: number): string {
+    if (!originalPrice || !price || price >= originalPrice) return '';
+    const d = (price / originalPrice) * 10;
+    return `${d.toFixed(1).replace(/\.0$/, '')}折`;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDistanceText, formatRatingText, formatYuanFromFen } from '../src/utils/store-card';
+import { formatDistanceText, formatRatingText, formatYuanFromFen, resolveOriginalPrice, formatDiscountText } from '../src/utils/store-card';
 
 describe('store-card helpers', () => {
     it('距离展示：米/公里与空值', () => {
@@ -25,5 +25,20 @@ describe('store-card helpers', () => {
         expect(formatRatingText(5)).toBe('5.0');
         expect(formatRatingText(0)).toBe('');
         expect(formatRatingText(null)).toBe('');
+    });
+
+    it('划线价：仅高于当前售价时生效', () => {
+        expect(resolveOriginalPrice(1500, 1200)).toBe(1500);
+        expect(resolveOriginalPrice(1200, 1200)).toBeNull();
+        expect(resolveOriginalPrice(1000, 1200)).toBeNull();
+        expect(resolveOriginalPrice(null, 1200)).toBeNull();
+        expect(resolveOriginalPrice(0, 1200)).toBeNull();
+    });
+
+    it('折扣文案：按售价/划线价计算并去掉多余小数 0', () => {
+        expect(formatDiscountText(1500, 1200)).toBe('8折');
+        expect(formatDiscountText(1000, 850)).toBe('8.5折');
+        expect(formatDiscountText(1500, 1500)).toBe('');
+        expect(formatDiscountText(null, 1200)).toBe('');
     });
 });

@@ -2,6 +2,7 @@ import { getChannelClient } from '../api/client';
 import { ORDER_FRAGMENT } from '../api/fragments';
 import { setActiveOrder } from '../api/mutations/checkout';
 import { handlePayment, isWechatpayMethod, filterWechatMethodsForRuntime, type PaymentMethod } from '../composables/usePayment';
+import { isCodPaymentCode } from './payment-method';
 import { reopenAuthorizedPay } from './reopen-pay';
 
 /** 待付款订单续付结果：blocked=当前购物车有未结算商品，已拦截 */
@@ -89,18 +90,24 @@ export async function resumePay(order: ResumePayOrder): Promise<ResumePayResult>
         ]);
         const methods: PayMethodInfo[] = pmRes?.eligiblePaymentMethods ?? [];
         let eligible = methods.filter((m) => m.isEligible);
-        const allowedPayCodes = new Set((channelPayRes?.resolvePaymentMethodsForChannel || []).map((m: any) => m.code));
-        if (allowedPayCodes.size > 0) eligible = eligible.filter((m) => allowedPayCodes.has(m.code));
+        if (channelPayRes) {
+            const allowedPayCodes = new Set(
+                (channelPayRes.resolvePaymentMethodsForChannel || []).map((m: any) => m.code),
+            );
+            eligible = eligible.filter((m) => allowedPayCodes.has(m.code));
+        }
         eligible = filterWechatMethodsForRuntime(eligible);
         const preferred = String(order.method || '');
         const method = (preferred ? eligible.find((m) => m.code === preferred) : undefined)
             || eligible.find((m) => isWechatpayMethod(m.code))
-            || eligible.find((m) => m.code === 'cash-on-delivery')
+            || eligible.find((m) => isCodPaymentCode(m.code))
             || eligible.find((m) => m.code === 'balance-pay')
             || eligible[0];
         if (!method) return { status: 'fail', message: '', code };
-        // 平台适配层只认 wechatpay 等基础 code（渠道专属 PM 如 wechatpay-jsapi 需归一）
-        const handlerMethod = (isWechatpayMethod(method.code) ? 'wechatpay' : method.code) as PaymentMethod;
+        // 平台适配层只认 wechatpay / cod 等基础 code（渠道专属 PM 如 wechatpay-jsapi、cashier-* 需归一）
+        const handlerMethod = (isWechatpayMethod(method.code)
+            ? 'wechatpay'
+            : isCodPaymentCode(method.code) ? 'cod' : method.code) as PaymentMethod;
 
         // 4. 提交支付（wechatpay JSAPI 需 openid：公众号网页授权登录已写入客户档案）
         const metadata: Record<string, any> = {};

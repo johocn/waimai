@@ -194,7 +194,12 @@ export async function handlePayment(
         return { success: false, message: "支付宝支付参数缺失" };
     }
 
-    if (method === "cod" || method === "cash-on-delivery") {
+    if (
+        method === "cod" ||
+        method === "cash-on-delivery" ||
+        String(method) === "cod-payment-template" ||
+        String(method).startsWith("cashier")
+    ) {
         return { success: true, message: "货到付款，请在收货时支付" };
     }
 

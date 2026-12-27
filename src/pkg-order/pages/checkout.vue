@@ -565,6 +565,7 @@ import { setOrderShippingAddress, setOrderShippingMethod, transitionOrderToState
 import { setDeliveryTarget, fetchZones, fetchBuildings, fetchSlots, fetchSchools } from '../../api/mutations/campus';
 import { createCustomerAddress, updateCustomerAddress, deleteCustomerAddress } from '../../api/mutations/address';
 import { handlePayment, isWechatpayMethod, filterWechatMethodsForRuntime, type PaymentMethod } from '../../composables/usePayment';
+import { isCodPaymentCode, orderPaymentMethods } from '../../utils/payment-method';
 import { resumePay } from '../../utils/resume-pay';
 import { clearPendingPay, readPendingPay, rememberPendingPay, reopenAuthorizedPay } from '../../utils/reopen-pay';
 import { useTenantStore } from '../../stores/tenant';
@@ -1706,7 +1707,8 @@ const shippingTabs = computed(() => {
 function getPaymentIcon(code: string): string {
     const c = String(code || '');
     if (c.startsWith('wechatpay')) return '💳';
-    const icons: Record<string, string> = { 'alipay': '💰', 'cod': '📦', 'cash-on-delivery': '📦', 'balance-pay': '💵', 'aggregate-pay': '🧾' };
+    if (isCodPaymentCode(c)) return '📦';
+    const icons: Record<string, string> = { 'alipay': '💰', 'balance-pay': '💵', 'aggregate-pay': '🧾' };
     return icons[c] || '💳';
 }
 
@@ -1715,7 +1717,7 @@ function getPaymentName(pm: any): string {
     if (pm.name && pm.name !== pm.code) return pm.name;
     const c = String(pm?.code || '');
     if (c.startsWith('wechatpay')) return locale.t('checkout.payWechat');
-    if (c === 'cod' || c === 'cash-on-delivery') return locale.t('checkout.payCod');
+    if (isCodPaymentCode(c)) return locale.t('checkout.payCod');
     const labelKeys: Record<string, string> = { 'alipay': 'payAlipay', 'balance-pay': 'payBalance', 'aggregate-pay': 'payAggregate' };
     const k = labelKeys[c];
     return k ? locale.t(`checkout.${k}`) : c;
@@ -2207,25 +2209,25 @@ onMounted(async () => {
         ]);
         shippingMethods.value = shipRes.eligibleShippingMethods || [];
 
-        // 支付方式按租户支付档案控制：租户默认档案优先，未配置时用全局微信支付兜底档案；
-        // 档案未开通货到付款/余额支付时不展示（默认只开通微信支付）。
+        // 支付方式按租户支付档案控制：启用中的本店支付档案并集（见 docs/projects/vendure/12-payment-rules.md）；
+        // 接口返回空数组 = 租户停用了全部档案，不应回退全量。仅接口失败（null）时保留 eligible 全量兜底。
         let payList = (payRes.eligiblePaymentMethods || []).filter((p: any) => p.isEligible);
-        const allowedPayCodes = new Set((channelPayRes?.resolvePaymentMethodsForChannel || []).map((m: any) => m.code));
-        if (allowedPayCodes.size > 0) {
+        if (channelPayRes) {
+            const allowedPayCodes = new Set(
+                (channelPayRes.resolvePaymentMethodsForChannel || []).map((m: any) => m.code),
+            );
             payList = payList.filter((p: any) => allowedPayCodes.has(p.code));
         }
         // 微信兜底链：小程序 wechatpay-mp → 公众号 wechatpay-jsapi → H5 wechatpay-h5，按运行环境取首个可用
         payList = filterWechatMethodsForRuntime(payList);
-        const wxPreferred = payList.find((p: any) => isWechatpayMethod(String(p.code))) || null;
-        const codMethod = payList.find((p: any) => ['cash-on-delivery', 'cod'].includes(String(p.code))) || null;
-        const balanceMethod = payList.find((p: any) => String(p.code) === 'balance-pay') || null;
-        paymentMethods.value = [wxPreferred, codMethod, balanceMethod].filter(Boolean) as any[];
+        const balanceList = payList.filter((p: any) => String(p.code) === 'balance-pay');
+        paymentMethods.value = orderPaymentMethods(payList) as any[];
         if (paymentMethods.value.length > 0) {
             // 默认优先微信（兜底主通道），未配置微信档案时退回货到付款/余额支付
-            selectedPayment.value = (wxPreferred || codMethod || balanceMethod).code;
+            selectedPayment.value = paymentMethods.value[0].code;
         }
         // 档案开通余额支付时加载余额（展示与不足校验）
-        if (balanceMethod) void loadBalance();
+        if (balanceList.length > 0) void loadBalance();
         // 默认选中第一个 Tab（校园配送恒置首）
         if (shippingTabs.value.length > 0) {
             await switchTab(shippingTabs.value[0].key);
@@ -2338,7 +2340,7 @@ async function pollOrderSettled(code: string): Promise<boolean> {
  */
 function toPlatformPayMethod(code: string): PaymentMethod {
     const c = String(code || '');
-    if (c === 'cash-on-delivery' || c === 'cod') return 'cod';
+    if (isCodPaymentCode(c)) return 'cod';
     if (c.startsWith('wechatpay')) return 'wechatpay';
     return c as PaymentMethod;
 }

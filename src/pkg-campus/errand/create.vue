@@ -47,6 +47,7 @@ import { getEligibleShippingMethods, getOrderByCode, getPaymentMethodsForChannel
 import { getEligiblePaymentMethods } from '../../api/queries/user';
 import { addPaymentToOrder, setOrderShippingMethod, transitionOrderToState, cancelPayment } from '../../api/mutations/checkout';
 import { handlePayment, isWechatpayMethod, filterWechatMethodsForRuntime, type PaymentMethod } from '../../composables/usePayment';
+import { isCodPaymentCode } from '../../utils/payment-method';
 import { theme, initTheme } from '../../utils/theme';
 import { buildErrandPayload, ERRAND_KINDS, parseRelayPrefill, TIP_STEPS } from '../../utils/errand';
 import { useLocaleStore } from '../../stores/locale';
@@ -119,11 +120,15 @@ async function submit() {
             getPaymentMethodsForChannel().catch(() => null),
         ]);
         let pms: any[] = (pmRes?.eligiblePaymentMethods ?? []).filter((p: any) => p.isEligible);
-        const allowedPayCodes = new Set((channelPayRes?.resolvePaymentMethodsForChannel || []).map((m: any) => m.code));
-        if (allowedPayCodes.size > 0) pms = pms.filter((p: any) => allowedPayCodes.has(p.code));
+        if (channelPayRes) {
+            const allowedPayCodes = new Set(
+                (channelPayRes.resolvePaymentMethodsForChannel || []).map((m: any) => m.code),
+            );
+            pms = pms.filter((p: any) => allowedPayCodes.has(p.code));
+        }
         pms = filterWechatMethodsForRuntime(pms);
         const method = pms.find((p: any) => isWechatpayMethod(p.code))?.code
-            || pms.find((p: any) => p.code === 'cash-on-delivery')?.code
+            || pms.find((p: any) => isCodPaymentCode(String(p.code)))?.code
             || pms.find((p: any) => p.code === 'balance-pay')?.code
             || pms[0]?.code;
         if (!method) throw new Error(locale.t('errandCreate.noPaymentMethod'));

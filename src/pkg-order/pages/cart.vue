@@ -293,6 +293,7 @@ interface CartGroup {
   closedToday?: boolean;
   closureNote?: string | null;
   promoText?: string;
+  promoRules?: Array<{ thresholdFen: number; discountFen: number }>;
   order: any;
 }
 
@@ -807,6 +808,7 @@ async function load() {
           closedToday: !!s.closedToday,
           closureNote: s.closureNote ?? null,
           promoText: s.promoText,
+          promoRules: s.promoRules,
           order,
         } as CartGroup;
       }),
@@ -883,7 +885,7 @@ function invalidCount(g: CartGroup): number {
   return (g.order?.lines ?? []).filter((l: any) => isRemovableIssue(lineIssue(l, g))).length;
 }
 function tiersOf(g: CartGroup) {
-  return promoTiers(g.promoText, Number(g.order?.subTotalWithTax || 0));
+  return promoTiers(g.promoText, Number(g.order?.subTotalWithTax || 0), g.promoRules);
 }
 /** 满减金额用整数优先格式：满30减5（与店铺页一致） */
 function tierYuan(v: number): string {

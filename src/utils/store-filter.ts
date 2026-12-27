@@ -12,6 +12,8 @@ export interface StoreLike {
     minOrderAmount?: number | null;
     deliveryFee?: number | null;
     promoText?: string;
+    /** 结构化满减规则（优先于 promoText 文本解析） */
+    promoRules?: Array<{ thresholdFen: number; discountFen: number }>;
     /** 当前定位到门店的直线距离（米）；null=门店未配置坐标或定位不可用 */
     distanceM?: number | null;
     /** 店铺评分（1 位小数，无评价为 null） */
@@ -29,7 +31,7 @@ export interface StoreFilterOptions {
     freeDelivery?: boolean;
     /** 起送价上限（元） */
     minOrderMax?: number | null;
-    /** 有优惠（promoText 非空） */
+    /** 有优惠（promoText 非空或配置了结构化满减规则） */
     hasPromo?: boolean;
 }
 
@@ -54,7 +56,7 @@ export function applyStoreFilters(list: StoreLike[], opts: StoreFilterOptions = 
             && getStoreStatus(s.businessHours).state !== 'closed');
     }
     if (opts.freeDelivery) out = out.filter(s => Number(s.deliveryFee) === 0);
-    if (opts.hasPromo) out = out.filter(s => !!s.promoText);
+    if (opts.hasPromo) out = out.filter(s => hasStorePromo(s));
     if (opts.minOrderMax != null) {
         const cap = opts.minOrderMax * 100;
         out = out.filter(s => s.minOrderAmount != null && s.minOrderAmount <= cap);
@@ -99,7 +101,12 @@ export function comprehensiveScore(s: StoreLike): number {
         score -= Math.min(10, Number(s.distanceM) / 1000) * 1.5;
     }
     if (Number(s.deliveryFee) === 0) score += 4;
-    if (s.promoText) score += 3;
+    if (hasStorePromo(s)) score += 3;
     if (s.paused || s.closedToday) score -= 100;
     return score;
+}
+
+/** 是否有满减优惠：promoText 非空或配置了结构化满减规则 */
+export function hasStorePromo(s: Pick<StoreLike, 'promoText' | 'promoRules'>): boolean {
+    return !!String(s.promoText ?? '').trim() || (Array.isArray(s.promoRules) && s.promoRules.length > 0);
 }

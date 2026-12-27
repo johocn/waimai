@@ -124,7 +124,7 @@
                 <text class="dyn-store__name">{{ g.store.name }}</text>
                 <text v-if="g.newProducts.length" class="dyn-store__new">{{ $t('favorites.newProducts').replace('{n}', String(g.newProducts.length)) }}</text>
               </view>
-              <text class="dyn-store__promo" v-if="g.store.promoText">🔥 {{ g.store.promoText }}</text>
+              <text class="dyn-store__promo" v-if="effectivePromoText(g.store.promoText, g.store.promoRules)">🔥 {{ effectivePromoText(g.store.promoText, g.store.promoRules) }}</text>
               <text class="dyn-store__promo" v-else>{{ storeMeta(g.store) }}</text>
             </view>
             <text class="dyn-store__go">›</text>
@@ -185,6 +185,7 @@ import { useCartStore } from '../../stores/cart';
 import { useLocaleStore } from '../../stores/locale';
 import { routeText } from '../../utils/store-display';
 import { priceDrop } from '../../utils/fav-price';
+import { effectivePromoText } from '../../utils/promo';
 import { openedWatched, unwatchStore } from '../../utils/open-watch';
 import {
     readRestockWatch, toggleRestockWatch, readStockSnapshot, writeStockSnapshot, stockStateOf,

@@ -8,7 +8,7 @@ import { useAuthStore } from '../../stores/auth';
 export const WAIMAI_STORE_LIST = gql`
     query waimaiStoreList {
         waimaiStoreList {
-            channelId name logo tags monthlySales rating reviewCount promoText paused openNow routesEnabled r1Available businessHours
+            channelId name logo tags monthlySales rating reviewCount promoText promoRules { thresholdFen discountFen } paused openNow routesEnabled r1Available businessHours
             featuredProducts { productId variantId name image price monthlySales }
             closedToday closureNote
             deliveryMinutes minOrderAmount deliveryFee storeAddress storeLat storeLng storePhone storeNotice errandBaseFee freeShippingThreshold
@@ -81,6 +81,7 @@ const PRODUCT_LIST_QUERY = `
             items {
                 id name slug description createdAt
                 featuredAsset { preview }
+                assets { id preview source mimeType }
                 variants { id name priceWithTax stockLevel enabled options { id name code } }
                 optionGroups { id name code options { id name code } }
                 collections { id name slug parent { name } }
@@ -100,6 +101,7 @@ const PRODUCT_LIST_LITE_QUERY = `
             items {
                 id name slug description createdAt
                 featuredAsset { preview }
+                assets { id preview source mimeType }
                 variants { id name priceWithTax stockLevel enabled }
                 customFields { reviewRating reviewCount waimaiMonthlySales waimaiSoldOut waimaiPackingFee waimaiAddonGroups waimaiCombo waimaiOriginalPrice waimaiProductTags }
             }

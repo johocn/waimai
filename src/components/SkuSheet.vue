@@ -2,13 +2,16 @@
   <view v-if="visible" class="sku-mask" @click.self="close">
     <view class="sku-sheet">
       <view class="sku-sheet__head">
-        <VImage :src="variantAsset" width="200rpx" height="200rpx" @tap="previewImage" />
+        <VImage :src="gallery[galleryIndex] || variantAsset" width="200rpx" height="200rpx" @tap="previewImage" />
         <view class="sku-sheet__head-info">
           <text class="sku-sheet__name">{{ product?.name }}</text>
+          <view v-if="productTags.length" class="sku-sheet__tags">
+            <text v-for="tg in productTags" :key="tg" class="sku-sheet__tag">{{ tg }}</text>
+          </view>
           <view class="sku-sheet__meta" v-if="metaText">
             <text v-for="(m, i) in metaText.split(' · ')" :key="i" class="sku-sheet__meta-item">{{ m }}</text>
           </view>
-          <PriceTag :price="totalPriceFen" :large="true" />
+          <PriceTag :price="totalPriceFen" :original-price="originalPriceFen || undefined" :large="true" />
           <text class="sku-sheet__stock">{{ stockText }}</text>
           <text class="sku-sheet__picked">{{ $t('comp.selected').replace('{s}', pickedText).replace('{n}', String(quantity)) }}</text>
         </view>
@@ -18,11 +21,33 @@
         </view>
       </view>
 
+      <!-- 商品多图：商品图集 + 规格图 + 主图去重后横滑切换 -->
+      <scroll-view v-if="gallery.length > 1" scroll-x class="sku-gallery">
+        <image
+          v-for="(img, i) in gallery" :key="'gal-' + i" :src="img"
+          class="sku-gallery__img" :class="{ 'sku-gallery__img--active': i === galleryIndex }"
+          mode="aspectFill" @click="galleryIndex = i"
+        />
+      </scroll-view>
+
       <scroll-view scroll-y class="sku-sheet__body">
-        <!-- 商品详情：纯文本描述（富文本标签已剥离） -->
-        <view class="sku-detail" v-if="description">
+        <!-- 商品详情：富文本描述（安全清洗后渲染，纯文本回退）+ 商品详情图/视频 -->
+        <view class="sku-detail" v-if="richDescription || description || detailAssets.length">
           <text class="sku-detail__title">{{ $t('comp.productDetail') }}</text>
-          <text class="sku-detail__text">{{ description }}</text>
+          <rich-text v-if="richDescription" class="sku-detail__rich" :nodes="richDescription" />
+          <text v-else-if="description" class="sku-detail__text">{{ description }}</text>
+          <view v-if="detailAssets.length" class="sku-detail__imgs">
+            <template v-for="(a, i) in detailAssets" :key="'detail-' + i">
+              <video
+                v-if="isVideoAsset(a)" class="sku-detail__video"
+                :src="a.source || a.preview" :poster="a.preview || ''" controls object-fit="contain"
+              />
+              <image
+                v-else class="sku-detail__img" :src="a.preview || a.source" mode="widthFix"
+                @click="previewDetailImage(a.preview || a.source)"
+              />
+            </template>
+          </view>
         </view>
         <view v-for="group in optionGroups" :key="group.id" class="sku-group">
           <text class="sku-group__label">{{ group.name }} ({{ group.options.length }})</text>
@@ -88,6 +113,8 @@ import VImage from './VImage.vue';
 import PriceTag from './PriceTag.vue';
 import { useLocaleStore } from '../stores/locale';
 import { plainDescription } from '../utils/store-display';
+import { sanitizeRichText, hasRichTextMarkup } from '../utils/rich-text';
+import { resolveOriginalPrice } from '../utils/store-card';
 import {
   parseAddonGroups, parseCombo, addonUnitFee, comboOriginalPrice, comboItemsText,
   type AddonGroupConfig, type AddonSelection, type ComboConfig,
@@ -111,6 +138,34 @@ const emit = defineEmits<{
 
 /** 商品详情：描述纯文本化，空描述不展示详情块 */
 const description = computed(() => plainDescription(props.product?.description));
+/** 商品详情富文本：原描述含标签时清洗后交 rich-text 渲染，否则走纯文本 */
+const richDescription = computed(() => {
+    const raw = props.product?.description;
+    if (!hasRichTextMarkup(raw)) return '';
+    return sanitizeRichText(raw);
+});
+/** 商品标签：最多展示 3 个 */
+const productTags = computed<string[]>(() => {
+    const raw = props.product?.customFields?.waimaiProductTags ?? '';
+    return String(raw).split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 3);
+});
+/** 商品详情媒体：商品 assets 图集/视频（按 mimeType 或扩展名识别视频） */
+const detailAssets = computed<any[]>(() =>
+    (props.product?.assets ?? []).filter((a: any) => a?.preview || a?.source),
+);
+const detailImages = computed<string[]>(() =>
+    detailAssets.value.filter((a: any) => !isVideoAsset(a)).map((a: any) => a.preview || a.source).filter(Boolean),
+);
+function isVideoAsset(a: any): boolean {
+    const mime = String(a?.mimeType || '');
+    const src = String(a?.source || a?.preview || '');
+    return /^video\//i.test(mime) || /\.(mp4|mov|webm|m3u8)(\?|$)/i.test(src);
+}
+function previewDetailImage(img: string) {
+    const urls = detailImages.value;
+    if (!urls.length) return;
+    uni.previewImage({ urls, current: img || urls[0] });
+}
 
 /** 头部标签：评分 · 评价数 · 月售（无数据不展示） */
 const metaText = computed(() => {
@@ -191,6 +246,8 @@ const addonSelection = computed<AddonSelection[]>(() => {
 const addonUnitFen = computed(() => addonUnitFee(addonSelection.value, addonGroups.value));
 /** 头部展示价格（分）：商品售价 + 单份加料加价 */
 const totalPriceFen = computed(() => Number(currentVariant.value?.priceWithTax || 0) + addonUnitFen.value);
+/** 划线价（分）：仅高于当前展示价时生效 */
+const originalPriceFen = computed(() => resolveOriginalPrice(props.product?.customFields?.waimaiOriginalPrice, totalPriceFen.value));
 /** 必选组未满足时禁止加购（后端已按引用解析，前端拦一道体验） */
 const addonValid = computed(() => addonGroups.value.every(g => {
     const min = Number(g.min ?? 0);
@@ -206,12 +263,23 @@ const currentVariant = computed(() => {
 });
 
 const variantAsset = computed(() => currentVariant.value?.featuredAsset?.preview || props.product?.featuredAsset?.preview || '');
+/** 商品图集：规格图 / 主图 / 商品 assets 去重合并 */
+const galleryIndex = ref(0);
+const gallery = computed<string[]>(() => {
+    const out: string[] = [];
+    const add = (u: any) => { const s = String(u || ''); if (s && !out.includes(s)) out.push(s); };
+    add(currentVariant.value?.featuredAsset?.preview);
+    add(props.product?.featuredAsset?.preview);
+    for (const a of props.product?.assets ?? []) add(a?.preview);
+    return out;
+});
+watch(() => props.visible, (v) => { if (v) galleryIndex.value = 0; });
 
-/** 头部商品图点击放大（第 39 轮）：多规格切换后展示当前变体图 */
+/** 头部商品图点击放大（第 39 轮）：多规格切换后展示当前变体图；多图时支持左右滑动预览 */
 function previewImage() {
-    const url = variantAsset.value;
-    if (!url) return;
-    uni.previewImage({ urls: [url], current: url });
+    const urls = gallery.value.length ? gallery.value : [variantAsset.value].filter(Boolean);
+    if (!urls.length) return;
+    uni.previewImage({ urls, current: gallery.value[galleryIndex.value] || variantAsset.value || urls[0] });
 }
 
 /** shop-api 库存：枚举 IN_STOCK / LOW_STOCK / OUT_OF_STOCK / null，兼容旧数字库存 */
@@ -339,6 +407,8 @@ watch(
     &__head { display: flex; gap: 20rpx; padding: 24rpx; border-bottom: 1rpx solid var(--w-border, #eee); position: relative; }
     &__head-info { flex: 1; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
     &__name { font-size: 30rpx; font-weight: 600; color: var(--w-text, #333); }
+    &__tags { display: flex; flex-wrap: wrap; gap: 8rpx; }
+    &__tag { font-size: 20rpx; line-height: 28rpx; padding: 0 10rpx; border-radius: 6rpx; color: $brand-color; background: $brand-color-light; }
     &__meta { display: flex; flex-wrap: wrap; gap: 8rpx; }
     &__meta-item { font-size: 22rpx; color: var(--w-text-muted, #999); background: var(--w-surface-muted, #f5f5f5); border-radius: 6rpx; padding: 2rpx 10rpx; }
     &__stock { font-size: 24rpx; color: var(--w-text-muted, #999); }
@@ -353,9 +423,18 @@ watch(
         &--buy { background: $brand-color; color: #fff; }
     }
 }
+.sku-gallery { display: flex; gap: 12rpx; padding: 16rpx 24rpx 0; white-space: nowrap;
+    &__img { width: 108rpx; height: 108rpx; border-radius: 12rpx; flex-shrink: 0; border: 3rpx solid transparent; box-sizing: border-box; }
+    &__img--active { border-color: $brand-color; }
+}
 .sku-detail { padding: 20rpx 0 4rpx; border-bottom: 1rpx solid var(--w-border, #eee);
     &__title { font-size: 26rpx; font-weight: 600; color: var(--w-text, #333); display: block; margin-bottom: 10rpx; }
     &__text { font-size: 24rpx; line-height: 1.6; color: var(--w-text, #666); display: block; }
+    &__rich { display: block; font-size: 24rpx; line-height: 1.65; color: var(--w-text, #666); word-break: break-word; }
+    &__rich :deep(img) { max-width: 100%; height: auto; display: block; }
+    &__imgs { margin-top: 12rpx; display: flex; flex-direction: column; gap: 12rpx; }
+    &__img { width: 100%; border-radius: 12rpx; display: block; }
+    &__video { width: 100%; height: 420rpx; border-radius: 12rpx; background: #000; display: block; }
 }
 .sku-group { padding: 20rpx 0;
     &__hd { display: flex; align-items: center; gap: 12rpx; }

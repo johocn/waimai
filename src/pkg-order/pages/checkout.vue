@@ -911,6 +911,8 @@ const regionTarget = ref<'inline' | 'modal'>('inline');
 // 自提点相关 state
 const shippingCategory = ref<ShippingCategory>('shipping');
 const activeTab = ref<TabKey>('campus');
+// 首页「自取」模式进店：配送方式就绪后优先选中门店自提 Tab
+const forcedPickup = ref(false);
 const selectedPickupLocation = ref<PickupLocation | null>(null);
 const pickupLocations = ref<PickupLocation[]>([]);
 const userLocation = ref<{ lat: number; lng: number } | null>(null);
@@ -1019,6 +1021,7 @@ const feeTiers = ref<Array<{ minAmount: number; fee: number }>>([]); // 配送�
 const packingCfg = ref<{ enabled: boolean; mode: string; amount: number; cap: number | null; label: string | null }>
     ({ enabled: false, mode: 'perItem', amount: 0, cap: null, label: null });
 const promoText = ref('');                       // 店铺满减活动文案（promoText，解析「满X减Y」）
+const promoRules = ref<any[]>([]);               // 结构化满减规则（优先于 promoText 文本解析）
 // 校园收货地址：与快递共用同一份地址簿（省市区+详细地址），未选地址时内联填写
 const contactName = ref('');
 const contactPhone = ref('');
@@ -1103,6 +1106,7 @@ async function loadStoreRoutes() {
         freeShipFen.value = store?.freeShippingThreshold ?? null;
         feeTiers.value = parseFeeTiers(store?.deliveryFeeTiers);
         promoText.value = store?.promoText ?? '';
+        promoRules.value = store?.promoRules ?? [];
         packingCfg.value = {
             enabled: !!store?.packingFeeEnabled,
             mode: store?.packingFeeMode === 'perOrder' ? 'perOrder' : 'perItem',
@@ -1595,7 +1599,7 @@ const belowMinOrder = computed(() => activeTab.value === 'campus' && minOrderFen
 const minOrderGapYuan = computed(() => (minOrderFen.value == null ? '0' : yuan(minOrderFen.value - goodsFen.value)));
 // 满减凑单提示（解析 store.promoText）
 const promoNotice = computed(() => {
-    const hint = nextPromoHint(promoText.value, goodsFen.value);
+    const hint = nextPromoHint(promoText.value, goodsFen.value, promoRules.value);
     if (!hint) return '';
     return hint.reached
         ? locale.t('checkout.promoReached').replace('{t}', yuan(hint.thresholdFen)).replace('{y}', yuan(hint.discountFen))
@@ -1645,7 +1649,7 @@ async function ensureUpsellCatalog(token: string) {
 const upsellGap = computed(() => {
     if (!cart.order) return null;
     const sub = Number(goodsFen.value) || 0;
-    const hint = nextPromoHint(promoText.value, sub);
+    const hint = nextPromoHint(promoText.value, sub, promoRules.value);
     return upsellGapFen(sub, {
         minOrderFen: activeTab.value === 'campus' && minOrderFen.value != null ? minOrderFen.value : null,
         tierGapFen: hint && !hint.reached ? hint.gapFen : null,
@@ -2228,8 +2232,12 @@ onMounted(async () => {
         }
         // 档案开通余额支付时加载余额（展示与不足校验）
         if (balanceList.length > 0) void loadBalance();
-        // 默认选中第一个 Tab（校园配送恒置首）
-        if (shippingTabs.value.length > 0) {
+        // 默认选中第一个 Tab（校园配送恒置首）；首页「自取」模式进店时优先选中门店自提
+        const pickupTab = forcedPickup.value ? shippingTabs.value.find(t => t.key === 'store-pickup') : null;
+        if (pickupTab) {
+            await switchTab('store-pickup');
+        } else if (shippingTabs.value.length > 0) {
+            if (forcedPickup.value) uni.showToast({ title: locale.t('checkout.pickupUnavailable'), icon: 'none' });
             await switchTab(shippingTabs.value[0].key);
         }
         // 优惠券：购物车就绪后加载券包 → 消费「去使用」预挂券 → 自动试挂最优
@@ -2763,6 +2771,7 @@ onLoad((q: any) => {
     if (!checkAuth(selfPageUrl())) return;
     const routes = String(q?.routes || '').split(',').map(s => s.trim()).filter(Boolean);
     campusRoutes.value = routes;
+    forcedPickup.value = String(q?.pickup ?? '') === '1';
     if (!routes.includes('R3') && routes.includes('R1')) routeChoice.value = 'R1';
     minOrderFen.value = q?.minOrder ? Number(q.minOrder) : null;
     deliveryFeeFen.value = q?.dfee ? Number(q.dfee) : null;

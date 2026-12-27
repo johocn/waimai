@@ -24,8 +24,8 @@
                     <text class="fav-txt">{{ isFav ? $t('menu.favRemove') : $t('menu.favAdd') }}</text>
                 </view>
             </view>
-            <view class="tags" v-if="promoText">
-                <text class="tag">🔥 {{ promoText }}</text>
+            <view class="tags" v-if="promoDisplayText">
+                <text class="tag">🔥 {{ promoDisplayText }}</text>
             </view>
             <!-- 阶梯满减：全部档位 + 已达成/下一档差额 -->
             <view class="promo-tiers" v-if="promoTierList.length">
@@ -347,9 +347,9 @@
                 <view class="mrow" v-if="foodGradeText"><text class="mico">⭐</text><text class="mlab">{{ $t('menu.foodSafetyGrade') }}</text><text class="mval">{{ foodGradeText }}</text></view>
                 <view class="mrow" v-if="storeInfo?.kitchenLiveUrl"><text class="mico">📹</text><text class="mlab" @tap="openKitchenLive">{{ $t('menu.kitchenLive') }}</text><text class="mval" @tap="openKitchenLive">{{ $t('menu.noticeMore') }} ›</text></view>
             </view>
-            <view class="mcard" v-if="promoText || storeInfo?.storeNotice">
+            <view class="mcard" v-if="promoDisplayText || storeInfo?.storeNotice">
                 <view class="mrow" v-if="storeInfo?.storeNotice"><text class="mico">📣</text><text class="mlab">{{ $t('menu.storeNotice') }}</text><text class="mval">{{ storeInfo.storeNotice }}</text></view>
-                <view class="mrow" v-if="promoText"><text class="mico">📢</text><text class="mlab">{{ $t('menu.storePromo') }}</text><text class="mval">{{ promoText }}</text></view>
+                <view class="mrow" v-if="promoDisplayText"><text class="mico">📢</text><text class="mlab">{{ $t('menu.storePromo') }}</text><text class="mval">{{ promoDisplayText }}</text></view>
             </view>
             <view class="mcard">
                 <view class="msrv">
@@ -522,7 +522,7 @@ import { getProductCoupons } from '../../api/queries/coupon';
 import { getChannelReviews, getChannelReviewStats } from '../../api/queries/review';
 import { plainDescription, routeText, routeDetail } from '../../utils/store-display';
 import { matchesProduct, readSearchHistory, pushSearchHistory, clearSearchHistory as clearHistoryStorage } from '../../utils/search';
-import { nextPromoHint, promoTiers, yuan } from '../../utils/promo';
+import { nextPromoHint, promoTiers, yuan, effectivePromoText } from '../../utils/promo';
 import { topDishes, hotVisible, hotRankOf, type HotDish } from '../../utils/hot-sale';
 import { naAgeDays, NEW_WINDOW_DAYS } from '../../utils/new-arrivals';
 import { saAlternatives, saReason, saAvailableVariants, type SaItem } from '../../utils/soldout-alternative';
@@ -554,6 +554,8 @@ const favorites = useFavoritesStore();
 const locale = useLocaleStore();
 const shopToken = ref('');
 const shopRoutes = ref('');
+// 首页「自取」模式进店：结算页优先选中门店自提 Tab
+const pickupMode = ref(false);
 const shopName = ref(locale.t('menu.defaultShop'));
 /** 自定义导航栏：状态栏高度（H5 为 0），避免标题被刘海/状态栏遮挡 */
 const statusBarHeight = ref(0);
@@ -838,11 +840,13 @@ const freeShippingGapFen = computed(() => {
     if (!cartCount.value || freeShippingFen.value == null) return 0;
     return Math.max(0, freeShippingFen.value - cartTotal.value);
 });
-// 阶梯满减面板：按当前购物车金额标出已达成与下一档差额
-const promoTierList = computed(() => promoTiers(storeInfo.value?.promoText || promoText.value, cartTotal.value));
+// 满减展示文案：promoText 优先，空则用结构化规则生成
+const promoDisplayText = computed(() => effectivePromoText(storeInfo.value?.promoText || promoText.value, storeInfo.value?.promoRules));
+// 阶梯满减面板：按当前购物车金额标出已达成与下一档差额（结构化规则优先，回落 promoText 解析）
+const promoTierList = computed(() => promoTiers(storeInfo.value?.promoText || promoText.value, cartTotal.value, storeInfo.value?.promoRules));
 const cartPromoText = computed(() => {
     if (!cartCount.value) return '';
-    const hint = nextPromoHint(storeInfo.value?.promoText || promoText.value, cartTotal.value);
+    const hint = nextPromoHint(storeInfo.value?.promoText || promoText.value, cartTotal.value, storeInfo.value?.promoRules);
     if (!hint) return '';
     return hint.reached
         ? locale.t('menu.promoReached').replace('{t}', yuan(hint.thresholdFen)).replace('{y}', yuan(hint.discountFen))
@@ -853,7 +857,7 @@ const cartPromoText = computed(() => {
 const crossSellGapFen = computed(() => {
     if (!cartCount.value) return 0;
     if (belowMinOrder.value) return (minOrderFen.value ?? 0) - cartTotal.value;
-    const hint = nextPromoHint(storeInfo.value?.promoText || promoText.value, cartTotal.value);
+    const hint = nextPromoHint(storeInfo.value?.promoText || promoText.value, cartTotal.value, storeInfo.value?.promoRules);
     if (hint && !hint.reached) return hint.gapFen;
     return freeShippingGapFen.value;
 });
@@ -862,7 +866,7 @@ const crossSellHint = computed(() => {
     if (belowMinOrder.value) {
         return locale.t('menu.minOrderGap').replace('{d}', yuan(crossSellGapFen.value));
     }
-    const hint = nextPromoHint(storeInfo.value?.promoText || promoText.value, cartTotal.value);
+    const hint = nextPromoHint(storeInfo.value?.promoText || promoText.value, cartTotal.value, storeInfo.value?.promoRules);
     if (hint && !hint.reached) {
         return locale.t('menu.promoGap').replace('{d}', yuan(hint.gapFen)).replace('{y}', yuan(hint.discountFen));
     }
@@ -1243,6 +1247,7 @@ onLoad(async (q: any) => {
         return;
     }
     shopRoutes.value = decodeURIComponent(q?.routes ?? '');
+    pickupMode.value = String(q?.pickup ?? '') === '1';
     shopName.value = decodeURIComponent(q?.name ?? '') || locale.t('menu.defaultShop');
     routesText.value = routeText(shopRoutes.value.split(',').filter(Boolean));
     promoText.value = decodeURIComponent(q?.promo ?? '');
@@ -1845,7 +1850,8 @@ function goCheckout() {
     const token = `&token=${encodeURIComponent(shopToken.value)}`;
     const dmin = storeInfo.value?.deliveryMinutes != null ? `&dmin=${storeInfo.value.deliveryMinutes}` : '';
     const hours = storeInfo.value?.businessHours ? `&hours=${encodeURIComponent(storeInfo.value.businessHours)}` : '';
-    uni.navigateTo({ url: `/pkg-order/pages/checkout?routes=${routes}&minOrder=${mo}&dfee=${fee}${cid}${shop}${token}${dmin}${hours}` });
+    const pickup = pickupMode.value ? '&pickup=1' : '';
+    uni.navigateTo({ url: `/pkg-order/pages/checkout?routes=${routes}&minOrder=${mo}&dfee=${fee}${cid}${shop}${token}${dmin}${hours}${pickup}` });
 }
 </script>
 

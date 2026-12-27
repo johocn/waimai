@@ -42,6 +42,7 @@ interface StoreLike {
     name?: string;
     tags?: string[];
     promoText?: string;
+    promoRules?: Array<{ thresholdFen: number; discountFen: number }>;
     monthlySales?: number;
     businessHours?: string | null;
     paused?: boolean;
@@ -55,7 +56,7 @@ export function recommendStores<T extends StoreLike>(stores: T[] | null | undefi
             const tags = (s.tags ?? []).map(String);
             const hit = tags.some(t => slot.tags.includes(t));
             let score = hit ? 100 : 0;
-            if (String(s.promoText ?? '').trim()) score += 20;
+            if (String(s.promoText ?? '').trim() || (Array.isArray(s.promoRules) && s.promoRules.length > 0)) score += 20;
             score += (Number(s.monthlySales) || 0) / 100;
             if (getStoreStatus(s.businessHours).state === 'closed') score -= 50;
             if (s.paused) score -= 100;

@@ -1,9 +1,11 @@
-/** 满减活动文本解析（promoText 为店铺自由文本，如「满30减5」「满 30 元减 5 元」） */
+/** 满减活动解析：优先结构化规则（后端 promoRules），未配置时回落 promoText 自由文本（如「满30减5」） */
 
 export interface PromoRule {
     thresholdFen: number;
     discountFen: number;
 }
+
+export type PromoRuleInput = Array<{ thresholdFen?: number | string; discountFen?: number | string }> | null | undefined;
 
 export interface PromoHint {
     thresholdFen: number;
@@ -36,14 +38,51 @@ export function parsePromoRules(text?: string | null): PromoRule[] {
     return rules.sort((a, b) => a.thresholdFen - b.thresholdFen);
 }
 
+/** 结构化规则宽松解析：脏项丢弃、门槛去重、按门槛升序（永不抛错） */
+export function parsePromoRulesStructured(rules?: PromoRuleInput): PromoRule[] {
+    if (!Array.isArray(rules)) return [];
+    const out: PromoRule[] = [];
+    const seen = new Set<number>();
+    for (const item of rules) {
+        if (!item || typeof item !== 'object') continue;
+        const thresholdFen = Math.round(Number(item.thresholdFen));
+        const discountFen = Math.round(Number(item.discountFen));
+        if (!Number.isFinite(thresholdFen) || !Number.isFinite(discountFen)) continue;
+        if (thresholdFen <= 0 || discountFen <= 0 || discountFen >= thresholdFen) continue;
+        if (seen.has(thresholdFen)) continue;
+        seen.add(thresholdFen);
+        out.push({ thresholdFen, discountFen });
+    }
+    return out.sort((a, b) => a.thresholdFen - b.thresholdFen);
+}
+
+/** 生效规则：结构化规则非空优先，否则回落 promoText 文本解析 */
+export function resolvePromoRules(rules: PromoRuleInput, text?: string | null): PromoRule[] {
+    const structured = parsePromoRulesStructured(rules);
+    return structured.length ? structured : parsePromoRules(text);
+}
+
+/** 结构化规则 → 展示文案：满20减4 满30减8 */
+export function formatPromoRules(rules?: PromoRuleInput): string {
+    return parsePromoRulesStructured(rules)
+        .map(r => `满${yuan(r.thresholdFen)}减${yuan(r.discountFen)}`)
+        .join(' ');
+}
+
+/** 生效满减文案：promoText 非空优先，空则用结构化规则生成 */
+export function effectivePromoText(text?: string | null, rules?: PromoRuleInput): string {
+    const t = String(text ?? '').trim();
+    return t || formatPromoRules(rules);
+}
+
 /**
  * 凑单提示：
  * - 已过门槛 → reached=true，返回已达成的最高门槛优惠
  * - 未过门槛 → 返回最近一档，gapFen 为还差金额
  * - 无规则 → null
  */
-export function nextPromoHint(text: string | null | undefined, goodsFen: number): PromoHint | null {
-    const rules = parsePromoRules(text);
+export function nextPromoHint(text: string | null | undefined, goodsFen: number, structuredRules?: PromoRuleInput): PromoHint | null {
+    const rules = resolvePromoRules(structuredRules, text);
     if (!rules.length) return null;
     const amount = Number.isFinite(goodsFen) ? Math.max(0, goodsFen) : 0;
     const reached = rules.filter(r => amount >= r.thresholdFen).pop();
@@ -73,8 +112,8 @@ export interface PromoTier extends PromoRule {
  * 阶梯满减面板：返回全部档位及达成状态，供店铺/购物车展示「满X减Y」进度。
  * 无规则返回空数组；金额缺失按 0 处理。
  */
-export function promoTiers(text: string | null | undefined, amountFen: number): PromoTier[] {
-    const rules = parsePromoRules(text);
+export function promoTiers(text: string | null | undefined, amountFen: number, structuredRules?: PromoRuleInput): PromoTier[] {
+    const rules = resolvePromoRules(structuredRules, text);
     if (!rules.length) return [];
     const amount = Number.isFinite(amountFen) ? Math.max(0, amountFen) : 0;
     const nextRule = rules.find(r => amount < r.thresholdFen);

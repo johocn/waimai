@@ -30,6 +30,13 @@
                 <view class="assist-btn" :class="{ busy: assisting }" @tap.stop="assistSearch('voice')">🎤</view>
                 <view class="assist-btn" :class="{ busy: assisting }" @tap.stop="assistSearch('image')">📷</view>
             </view>
+            <!-- 配送 / 自取模式切换：自取模式只展示支持到店自取的店铺，进店后结算页默认选中门店自提 -->
+            <view class="mode-row">
+                <view class="mode-seg">
+                    <view class="mode-item" :class="{ on: deliveryMode === 'delivery' }" @tap="setDeliveryMode('delivery')">{{ $t('home.modeDelivery') }}</view>
+                    <view class="mode-item" :class="{ on: deliveryMode === 'pickup' }" @tap="setDeliveryMode('pickup')">{{ $t('home.modePickup') }}</view>
+                </view>
+            </view>
         </view>
         <view class="body">
             <!-- 运营位：公告条（后台 operations-plugin 发布内容，无配置时隐藏） -->
@@ -264,7 +271,7 @@
                 </view>
             </scroll-view>
             <view v-if="promoStore" class="notice" @tap="enterStore(promoStore)">
-                <text class="ntext">🔥 {{ promoStore.name }} · {{ promoStore.promoText }}</text>
+                <text class="ntext">🔥 {{ promoStore.name }} · {{ effectivePromoText(promoStore.promoText, promoStore.promoRules) }}</text>
                 <text class="nmore">›</text>
             </view>
             <!-- 临期券提示：未使用券中 3 天内到期数量（与角标同一份 myCoupons 数据） -->
@@ -272,107 +279,6 @@
                 <text class="ce-ico">⏰</text>
                 <text class="ce-text">{{ $t('home.couponExpiring').replace('{n}', String(expiringCouponCount)) }}</text>
                 <text class="ce-more">›</text>
-            </view>
-            <!-- 常买店铺：本地最近进店记录（无关键词时展示，失效店铺自动隐藏） -->
-            <view v-if="recentStores.length" class="recent">
-                <view class="sec"><text class="sec-t">{{ $t('home.recentTitle') }}</text></view>
-                <scroll-view scroll-x class="recent-row">
-                    <view v-for="s in recentStores" :key="'recent-' + s.channelId" class="recent-card" @tap="enterStore(s)">
-                        <image v-if="s.logo" class="recent-logo" :src="s.logo" mode="aspectFill" />
-                        <view v-else class="recent-logo recent-logo--text">{{ s.name.slice(0, 1) }}</view>
-                        <text class="recent-name">{{ s.name }}</text>
-                        <text class="recent-meta">{{ deliveryTag(s) || routeText(s.routesEnabled) }}</text>
-                    </view>
-                </scroll-view>
-            </view>
-            <!-- 收藏商品：收藏的 variant 按店铺进店定位（本地元数据，登录后远端同步） -->
-            <view v-if="favoriteProducts.length" class="recent">
-                <view class="sec"><text class="sec-t">{{ $t('home.favoriteProducts') }}</text></view>
-                <scroll-view scroll-x class="recent-row">
-                    <view v-for="p in favoriteProducts" :key="'favp-' + p.variantId" class="item-card" @tap="openFavoriteProduct(p)">
-                        <image v-if="p.image" class="item-img" :src="p.image" mode="aspectFill" />
-                        <view v-else class="item-img item-img--text">{{ (p.name || '?').slice(0, 1) }}</view>
-                        <text class="item-name">{{ p.name || $t('home.itemPlaceholder') }}</text>
-                        <view v-if="productTagsOf(p).length || productDiscountOf(p)" class="tag-row">
-                            <text v-if="productDiscountOf(p)" class="p-tag p-tag--discount">{{ productDiscountOf(p) }}</text>
-                            <text v-for="tg in productTagsOf(p)" :key="tg" class="p-tag">{{ tg }}</text>
-                        </view>
-                        <text class="item-store">{{ p.storeName || '' }}</text>
-                        <text v-if="productMetaText(p)" class="item-meta">{{ productMetaText(p) }}</text>
-                        <view class="item-foot">
-                            <view class="price-wrap">
-                                <text class="item-price" v-if="p.price != null">¥{{ fenText(p.price) }}</text>
-                                <text v-else class="item-price">—</text>
-                                <text v-if="productOriginalPriceOf(p)" class="orig-price">¥{{ fenText(productOriginalPriceOf(p)) }}</text>
-                            </view>
-                            <text class="item-add" @tap.stop="addProductVariant(p)">+</text>
-                        </view>
-                    </view>
-                </scroll-view>
-            </view>
-            <!-- 常买商品：下单成功后记录，点一下进店并自动加购 -->
-            <view v-if="recentProducts.length" class="recent">
-                <view class="sec"><text class="sec-t">{{ $t('home.recentProducts') }}</text></view>
-                <scroll-view scroll-x class="recent-row">
-                    <view v-for="it in recentProducts" :key="'item-' + it.variantId" class="item-card" @tap="openRecentProduct(it)">
-                        <image v-if="it.image" class="item-img" :src="it.image" mode="aspectFill" />
-                        <view v-else class="item-img item-img--text">{{ it.name.slice(0, 1) }}</view>
-                        <text class="item-name">{{ it.name }}</text>
-                        <view v-if="productTagsOf(it).length || productDiscountOf(it)" class="tag-row">
-                            <text v-if="productDiscountOf(it)" class="p-tag p-tag--discount">{{ productDiscountOf(it) }}</text>
-                            <text v-for="tg in productTagsOf(it)" :key="tg" class="p-tag">{{ tg }}</text>
-                        </view>
-                        <text class="item-store">{{ it.storeName || '' }}</text>
-                        <text v-if="productMetaText(it)" class="item-meta">{{ productMetaText(it) }}</text>
-                        <view class="item-foot">
-                            <view class="price-wrap">
-                                <text class="item-price">¥{{ fenText(it.price) }}</text>
-                                <text v-if="productOriginalPriceOf(it)" class="orig-price">¥{{ fenText(productOriginalPriceOf(it)) }}</text>
-                            </view>
-                            <text class="item-add" @tap.stop="addProductVariant(it)">+</text>
-                        </view>
-                    </view>
-                </scroll-view>
-            </view>
-            <!-- 猜你喜欢：足迹+常买+店铺月售打分的个性化推荐（与常买/收藏去重），双列商品流 -->
-            <view v-if="guessProducts.length" class="recent">
-                <view class="sec"><text class="sec-t">{{ $t('home.guessTitle') }}</text></view>
-                <view class="goods-grid">
-                    <view v-for="p in guessProducts" :key="'guess-' + p.key" class="goods-card" @tap="openGuessProduct(p)">
-                        <image v-if="p.image" class="goods-img" :src="p.image" mode="aspectFill" />
-                        <view v-else class="goods-img goods-img--text">{{ (p.name || '?').slice(0, 1) }}</view>
-                        <view class="goods-body">
-                            <text class="goods-name">{{ p.name }}</text>
-                            <view v-if="productTagsOf(p).length || productDiscountOf(p)" class="tag-row">
-                                <text v-if="productDiscountOf(p)" class="p-tag p-tag--discount">{{ productDiscountOf(p) }}</text>
-                                <text v-for="tg in productTagsOf(p)" :key="tg" class="p-tag">{{ tg }}</text>
-                            </view>
-                            <text class="goods-store">{{ p.storeName || '' }}</text>
-                            <text v-if="productMetaText(p)" class="goods-meta">{{ productMetaText(p) }}</text>
-                            <view class="goods-foot">
-                                <view class="price-wrap">
-                                    <text class="goods-price" v-if="p.price">¥{{ fenText(p.price) }}</text>
-                                    <text class="goods-price" v-else>—</text>
-                                    <text v-if="productOriginalPriceOf(p)" class="orig-price">¥{{ fenText(productOriginalPriceOf(p)) }}</text>
-                                </view>
-                                <text class="goods-add" @tap.stop="addProductVariant(p)">+</text>
-                            </view>
-                        </view>
-                    </view>
-                </view>
-            </view>
-            <!-- 热销榜：全平台月售 Top8 店铺常驻横滑（前三名排名角标），有搜索词时隐藏让位结果 -->
-            <view v-if="!searchKeyword && hotSaleStores.length" class="recent">
-                <view class="sec"><text class="sec-t">{{ $t('home.hotSaleTitle') }}</text></view>
-                <scroll-view scroll-x class="recent-row">
-                    <view v-for="(s, hi) in hotSaleStores" :key="'hs-' + s.channelId" class="recent-card recent-card--rank" @tap="enterStore(s)">
-                        <view v-if="hi < 3" class="rank-badge" :class="'rank-' + (hi + 1)">{{ hi + 1 }}</view>
-                        <image v-if="s.logo" class="recent-logo" :src="s.logo" mode="aspectFill" />
-                        <view v-else class="recent-logo recent-logo--text">{{ s.name.slice(0, 1) }}</view>
-                        <text class="recent-name">{{ s.name }}</text>
-                        <text class="recent-meta">{{ $t('home.monthlySales').replace('{n}', String(s.monthlySales)) }}</text>
-                    </view>
-                </scroll-view>
             </view>
             <!-- 跨店商品搜索结果（仅在提交搜索后展示） -->
             <view v-if="searchKeyword && searching" class="sp-loading">{{ $t('home.searchLoading') }}</view>
@@ -474,12 +380,19 @@
                                     <text class="meta-inline">{{ $t('home.monthlySales').replace('{n}', String(s.monthlySales)) }}</text>
                                 </view>
                                 <view class="meta meta--delivery">
-                                    <text v-if="s.deliveryMinutes != null">{{ $t('home.deliveryMinutes').replace('{n}', String(s.deliveryMinutes)) }}</text>
-                                    <text v-if="distanceText(s)">{{ distanceText(s) }}</text>
-                                    <text v-if="feeText(s)">{{ feeText(s) }}</text>
-                                    <text v-if="minOrderText(s)">{{ minOrderText(s) }}</text>
+                                    <template v-if="deliveryMode === 'pickup'">
+                                        <text v-if="distanceText(s)">{{ distanceText(s) }}</text>
+                                        <text>{{ $t('home.pickupNoFee') }}</text>
+                                    </template>
+                                    <template v-else>
+                                        <text v-if="s.deliveryMinutes != null">{{ $t('home.deliveryMinutes').replace('{n}', String(s.deliveryMinutes)) }}</text>
+                                        <text v-if="distanceText(s)">{{ distanceText(s) }}</text>
+                                        <text v-if="feeText(s)">{{ feeText(s) }}</text>
+                                        <text v-if="minOrderText(s)">{{ minOrderText(s) }}</text>
+                                    </template>
                                 </view>
                                 <view class="tags">
+                                    <text v-if="s.pickupEnabled" class="tag tag-pickup">{{ $t('home.pickupTag') }}</text>
                                     <text class="tag tag-route">{{ routeText(s.routesEnabled) }}</text>
                                     <text v-for="pt in promoTags(s)" :key="pt" class="tag tag-promo">{{ pt }}</text>
                                     <text v-if="!s.paused && storeStatusOf(s) === 'closed'" class="tag tag-watch" :class="{ on: watched(s) }" @tap.stop="toggleWatch(s)">
@@ -507,6 +420,107 @@
                         </view>
                     </view>
                 </view>
+            <!-- 常买店铺：本地最近进店记录（无关键词时展示，失效店铺自动隐藏） -->
+            <view v-if="recentStores.length" class="recent">
+                <view class="sec"><text class="sec-t">{{ $t('home.recentTitle') }}</text></view>
+                <scroll-view scroll-x class="recent-row">
+                    <view v-for="s in recentStores" :key="'recent-' + s.channelId" class="recent-card" @tap="enterStore(s)">
+                        <image v-if="s.logo" class="recent-logo" :src="s.logo" mode="aspectFill" />
+                        <view v-else class="recent-logo recent-logo--text">{{ s.name.slice(0, 1) }}</view>
+                        <text class="recent-name">{{ s.name }}</text>
+                        <text class="recent-meta">{{ deliveryTag(s) || routeText(s.routesEnabled) }}</text>
+                    </view>
+                </scroll-view>
+            </view>
+            <!-- 收藏商品：收藏的 variant 按店铺进店定位（本地元数据，登录后远端同步） -->
+            <view v-if="favoriteProducts.length" class="recent">
+                <view class="sec"><text class="sec-t">{{ $t('home.favoriteProducts') }}</text></view>
+                <scroll-view scroll-x class="recent-row">
+                    <view v-for="p in favoriteProducts" :key="'favp-' + p.variantId" class="item-card" @tap="openFavoriteProduct(p)">
+                        <image v-if="p.image" class="item-img" :src="p.image" mode="aspectFill" />
+                        <view v-else class="item-img item-img--text">{{ (p.name || '?').slice(0, 1) }}</view>
+                        <text class="item-name">{{ p.name || $t('home.itemPlaceholder') }}</text>
+                        <view v-if="productTagsOf(p).length || productDiscountOf(p)" class="tag-row">
+                            <text v-if="productDiscountOf(p)" class="p-tag p-tag--discount">{{ productDiscountOf(p) }}</text>
+                            <text v-for="tg in productTagsOf(p)" :key="tg" class="p-tag">{{ tg }}</text>
+                        </view>
+                        <text class="item-store">{{ p.storeName || '' }}</text>
+                        <text v-if="productMetaText(p)" class="item-meta">{{ productMetaText(p) }}</text>
+                        <view class="item-foot">
+                            <view class="price-wrap">
+                                <text class="item-price" v-if="p.price != null">¥{{ fenText(p.price) }}</text>
+                                <text v-else class="item-price">—</text>
+                                <text v-if="productOriginalPriceOf(p)" class="orig-price">¥{{ fenText(productOriginalPriceOf(p)) }}</text>
+                            </view>
+                            <text class="item-add" @tap.stop="addProductVariant(p)">+</text>
+                        </view>
+                    </view>
+                </scroll-view>
+            </view>
+            <!-- 常买商品：下单成功后记录，点一下进店并自动加购 -->
+            <view v-if="recentProducts.length" class="recent">
+                <view class="sec"><text class="sec-t">{{ $t('home.recentProducts') }}</text></view>
+                <scroll-view scroll-x class="recent-row">
+                    <view v-for="it in recentProducts" :key="'item-' + it.variantId" class="item-card" @tap="openRecentProduct(it)">
+                        <image v-if="it.image" class="item-img" :src="it.image" mode="aspectFill" />
+                        <view v-else class="item-img item-img--text">{{ it.name.slice(0, 1) }}</view>
+                        <text class="item-name">{{ it.name }}</text>
+                        <view v-if="productTagsOf(it).length || productDiscountOf(it)" class="tag-row">
+                            <text v-if="productDiscountOf(it)" class="p-tag p-tag--discount">{{ productDiscountOf(it) }}</text>
+                            <text v-for="tg in productTagsOf(it)" :key="tg" class="p-tag">{{ tg }}</text>
+                        </view>
+                        <text class="item-store">{{ it.storeName || '' }}</text>
+                        <text v-if="productMetaText(it)" class="item-meta">{{ productMetaText(it) }}</text>
+                        <view class="item-foot">
+                            <view class="price-wrap">
+                                <text class="item-price">¥{{ fenText(it.price) }}</text>
+                                <text v-if="productOriginalPriceOf(it)" class="orig-price">¥{{ fenText(productOriginalPriceOf(it)) }}</text>
+                            </view>
+                            <text class="item-add" @tap.stop="addProductVariant(it)">+</text>
+                        </view>
+                    </view>
+                </scroll-view>
+            </view>
+            <!-- 猜你喜欢：足迹+常买+店铺月售打分的个性化推荐（与常买/收藏去重），双列商品流 -->
+            <view v-if="guessProducts.length" class="recent">
+                <view class="sec"><text class="sec-t">{{ $t('home.guessTitle') }}</text></view>
+                <view class="goods-grid">
+                    <view v-for="p in guessProducts" :key="'guess-' + p.key" class="goods-card" @tap="openGuessProduct(p)">
+                        <image v-if="p.image" class="goods-img" :src="p.image" mode="aspectFill" />
+                        <view v-else class="goods-img goods-img--text">{{ (p.name || '?').slice(0, 1) }}</view>
+                        <view class="goods-body">
+                            <text class="goods-name">{{ p.name }}</text>
+                            <view v-if="productTagsOf(p).length || productDiscountOf(p)" class="tag-row">
+                                <text v-if="productDiscountOf(p)" class="p-tag p-tag--discount">{{ productDiscountOf(p) }}</text>
+                                <text v-for="tg in productTagsOf(p)" :key="tg" class="p-tag">{{ tg }}</text>
+                            </view>
+                            <text class="goods-store">{{ p.storeName || '' }}</text>
+                            <text v-if="productMetaText(p)" class="goods-meta">{{ productMetaText(p) }}</text>
+                            <view class="goods-foot">
+                                <view class="price-wrap">
+                                    <text class="goods-price" v-if="p.price">¥{{ fenText(p.price) }}</text>
+                                    <text class="goods-price" v-else>—</text>
+                                    <text v-if="productOriginalPriceOf(p)" class="orig-price">¥{{ fenText(productOriginalPriceOf(p)) }}</text>
+                                </view>
+                                <text class="goods-add" @tap.stop="addProductVariant(p)">+</text>
+                            </view>
+                        </view>
+                    </view>
+                </view>
+            </view>
+            <!-- 热销榜：全平台月售 Top8 店铺常驻横滑（前三名排名角标），有搜索词时隐藏让位结果 -->
+            <view v-if="!searchKeyword && hotSaleStores.length" class="recent">
+                <view class="sec"><text class="sec-t">{{ $t('home.hotSaleTitle') }}</text></view>
+                <scroll-view scroll-x class="recent-row">
+                    <view v-for="(s, hi) in hotSaleStores" :key="'hs-' + s.channelId" class="recent-card recent-card--rank" @tap="enterStore(s)">
+                        <view v-if="hi < 3" class="rank-badge" :class="'rank-' + (hi + 1)">{{ hi + 1 }}</view>
+                        <image v-if="s.logo" class="recent-logo" :src="s.logo" mode="aspectFill" />
+                        <view v-else class="recent-logo recent-logo--text">{{ s.name.slice(0, 1) }}</view>
+                        <text class="recent-name">{{ s.name }}</text>
+                        <text class="recent-meta">{{ $t('home.monthlySales').replace('{n}', String(s.monthlySales)) }}</text>
+                    </view>
+                </scroll-view>
+            </view>
             </template>
             </template>
         </view>
@@ -593,6 +607,7 @@ import { getActiveOrder } from '../../api/queries/order';
 import { useTenantStore } from '../../stores/tenant';
 import { storeDisplayName, routeText, deliveryTag } from '../../utils/store-display';
 import { formatDistanceText, formatRatingText, formatYuanFromFen, resolveOriginalPrice, formatDiscountText } from '../../utils/store-card';
+import { effectivePromoText, formatPromoRules, parsePromoRulesStructured } from '../../utils/promo';
 import { getStoreStatus, type StoreOpenState } from '../../utils/store-status';
 import { isWatched, watchStore, unwatchStore, openedWatched, type OpenedStore } from '../../utils/open-watch';
 import { currentMealSlot, recommendStores } from '../../utils/time-slot';
@@ -621,6 +636,13 @@ const activeTag = ref('全部');
 const loading = ref(true);
 const stores = ref<any[]>([]);
 const sortBy = ref<StoreSort>('default');
+// 配送 / 自取模式（本机记忆；自取模式仅展示支持到店自取的店铺）
+const deliveryMode = ref<'delivery' | 'pickup'>(readLocalJSON('waimai_delivery_mode') === 'pickup' ? 'pickup' : 'delivery');
+function setDeliveryMode(m: 'delivery' | 'pickup') {
+    if (deliveryMode.value === m) return;
+    deliveryMode.value = m;
+    try { uni.setStorageSync('waimai_delivery_mode', JSON.stringify(m)); } catch { /* 忽略 */ }
+}
 const filterOpen = ref(false);
 const filters = ref<StoreFilterOptions>({});
 
@@ -1342,12 +1364,19 @@ const tagList = computed(() => {
 const filterCount = computed(() => [
     filters.value.openOnly, filters.value.freeDelivery, filters.value.hasPromo, filters.value.minOrderMax != null,
 ].filter(Boolean).length);
+const modeStores = computed(() => deliveryMode.value === 'pickup'
+    ? stores.value.filter((s: any) => s.pickupEnabled)
+    : stores.value);
 const shown = computed(() => sortStores(
-    applyStoreFilters(filterStores(stores.value, keyword.value, activeTag.value), filters.value),
+    applyStoreFilters(filterStores(modeStores.value, keyword.value, activeTag.value), filters.value),
     sortBy.value,
     favorites.ids,
 ));
-const emptyText = computed(() => filterCount.value ? locale.t('home.filteredEmpty') : locale.t('home.emptySearch'));
+const emptyText = computed(() => {
+    if (filterCount.value) return locale.t('home.filteredEmpty');
+    if (deliveryMode.value === 'pickup' && !stores.value.some((s: any) => s.pickupEnabled)) return locale.t('home.pickupEmpty');
+    return locale.t('home.emptySearch');
+});
 /** 预计送达：取当前列表营业中店铺的最短配送时长 */
 const etaMinutes = computed(() => {
     const nums = shown.value
@@ -1419,7 +1448,7 @@ const secTitle = computed(() => {
     if (keyword.value) return locale.t('home.searchResult').replace('{kw}', keyword.value);
     return activeTag.value === '全部' ? locale.t('home.allStores') : tagLabel(activeTag.value);
 });
-const promoStore = computed(() => stores.value.find((s: any) => s.promoText && !s.paused));
+const promoStore = computed(() => stores.value.find((s: any) => effectivePromoText(s.promoText, s.promoRules) && !s.paused));
 
 // —— 时段推荐：每分钟刷新一次当前时段，按店铺标签/活动/月售/营业状态打分 ——
 const nowTick = ref(Date.now());
@@ -1468,10 +1497,13 @@ function isFreeDelivery(s: any): boolean {
     return Number(s.deliveryFee) === 0;
 }
 
-/** 店铺促销文案拆分为多个标签（支持逗号/顿号分隔） */
+/** 店铺促销文案拆分为多个标签（优先 promoText，未配置时用结构化满减规则生成） */
 function promoTags(s: any): string[] {
-    const raw = String(s?.promoText ?? '');
-    return raw.split(/[,，、]/).map(x => x.trim()).filter(Boolean).slice(0, 3);
+    const raw = String(s?.promoText ?? '').trim();
+    if (raw) return raw.split(/[,，、]/).map(x => x.trim()).filter(Boolean).slice(0, 3);
+    return parsePromoRulesStructured(s?.promoRules)
+        .slice(0, 3)
+        .map(r => formatPromoRules([r]));
 }
 
 function ratingText(s: any): string {
@@ -1505,8 +1537,9 @@ function addFeatured(s: any, d: any) {
     if (!d?.variantId) return enterStore(s);
     const routes = (s.routesEnabled || []).join(',');
     const cid = s.channelId != null ? `&cid=${s.channelId}` : '';
+    const pickup = deliveryMode.value === 'pickup' ? '&pickup=1' : '';
     uni.navigateTo({
-        url: `/pages/shop/menu?token=${s.channelToken}&name=${encodeURIComponent(s.name)}&routes=${encodeURIComponent(routes)}${cid}&add=${d.variantId}`,
+        url: `/pages/shop/menu?token=${s.channelToken}&name=${encodeURIComponent(s.name)}&routes=${encodeURIComponent(routes)}${cid}${pickup}&add=${d.variantId}`,
     });
 }
 
@@ -1670,7 +1703,8 @@ function enterStore(s: any) {
     favorites.touchRecent({ channelId: s.channelId, channelToken: s.channelToken, name: s.name, routes: (s.routesEnabled || []).join(',') });
     const routes = (s.routesEnabled || []).join(',');
     const cid = s.channelId != null ? `&cid=${s.channelId}` : '';
-    uni.navigateTo({ url: `/pages/shop/menu?token=${s.channelToken}&name=${encodeURIComponent(s.name)}&routes=${encodeURIComponent(routes)}${cid}` });
+    const pickup = deliveryMode.value === 'pickup' ? '&pickup=1' : '';
+    uni.navigateTo({ url: `/pages/shop/menu?token=${s.channelToken}&name=${encodeURIComponent(s.name)}&routes=${encodeURIComponent(routes)}${cid}${pickup}` });
 }
 
 onMounted(() => {
@@ -1747,6 +1781,10 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .bell-badge { position: absolute; top: -6rpx; right: -8rpx; min-width: 30rpx; height: 30rpx; line-height: 30rpx; padding: 0 6rpx; border-radius: 999rpx; background: #ff3b30; color: #fff; font-size: 18rpx; text-align: center; }
 .hlink { color: #fff; font-size: 24rpx; opacity: .92; padding: 4rpx 0 4rpx 8rpx; }
 .search-row { display: flex; align-items: center; gap: 12rpx; }
+.mode-row { display: flex; align-items: center; margin-top: 16rpx; }
+.mode-seg { display: flex; background: rgba(255, 255, 255, 0.22); border-radius: 999rpx; padding: 4rpx; }
+.mode-item { padding: 8rpx 28rpx; border-radius: 999rpx; color: #fff; font-size: 26rpx; font-weight: 600; opacity: .85; }
+.mode-item.on { background: #fff; color: $brand; opacity: 1; }
 .search { flex: 1; background: var(--w-search-bg); color: var(--w-text); border-radius: 999rpx; padding: 12rpx 24rpx; font-size: 26rpx; }
 .search :deep(.uni-input-placeholder) { color: var(--w-text-muted); }
 .assist-btn { width: 64rpx; height: 64rpx; border-radius: 999rpx; background: rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; font-size: 30rpx; }
@@ -1888,6 +1926,7 @@ onPullDownRefresh(async () => { await load(); await favorites.loadRemote(); uni.
 .tags { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 12rpx; }
 .tag { font-size: 20rpx; padding: 2rpx 12rpx; border-radius: 8rpx; }
 .tag-route { color: var(--w-text-muted); background: var(--w-bg); }
+.tag-pickup { color: #0b8a5f; background: rgba(11, 138, 95, 0.12); }
 .tag-promo { color: var(--w-brand-text); background: var(--w-brand-soft); }
 .chev { color: var(--w-text-muted); font-size: 32rpx; margin-left: 8rpx; flex-shrink: 0; }
 /* 排序 chips */
